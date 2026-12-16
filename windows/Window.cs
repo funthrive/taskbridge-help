@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -8,123 +9,193 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace BridgeFiles {
+  sealed class ReviewDialog : Form {
+    readonly Button positive=new Button();
+    readonly Button negative=new Button();
+    public ReviewDialog(string title,string note,string approve,string cancel){
+      Text=title;StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;
+      MinimizeBox=false;MaximizeBox=false;FormBorderStyle=FormBorderStyle.FixedDialog;
+      AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(555,322);
+      Font=SystemFonts.MessageBoxFont;
+      var panel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(16)};
+      panel.RowStyles.Add(new RowStyle(SizeType.Percent,100));panel.RowStyles.Add(new RowStyle(SizeType.Absolute,56));
+      var body=new TextBox{ReadOnly=true,Multiline=true,ScrollBars=ScrollBars.Vertical,
+        Dock=DockStyle.Fill,Text=note,TabStop=true,AccessibleName=title};
+      var row=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
+      foreach(var b in new[]{negative,positive}){
+        b.AutoSize=true;b.AutoSizeMode=AutoSizeMode.GrowAndShrink;b.MinimumSize=new Size(106,40);
+        b.Padding=new Padding(9,0,9,0);row.Controls.Add(b);
+      }
+      positive.Text=approve;positive.DialogResult=DialogResult.OK;positive.TabIndex=1;
+      negative.Text=cancel;negative.DialogResult=DialogResult.Cancel;negative.TabIndex=0;
+      panel.Controls.Add(body,0,0);panel.Controls.Add(row,0,1);Controls.Add(panel);
+      // Enter on the dialog and Escape both default to no change.
+      CancelButton=AcceptButton=negative;
+      Shown+=(o,e)=>negative.Focus();
+    }
+  }
+
   sealed partial class Window : Form {
     readonly TableLayoutPanel panel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=5,RowCount=8,Padding=new Padding(18)};
-    readonly Label modeTitle=NameLabel("模式");
-    readonly Label modeHint=NameLabel("保留扩展名，名称从 001 开始。");
-    readonly Label heading=NameLabel("本机整理");
-    readonly Label prefixTitle=NameLabel("命名前缀");
-    readonly Label codeTitle=NameLabel("连接码");
+    readonly Label modeTitle=NameLabel(),modeHint=NameLabel(),heading=NameLabel();
+    readonly Label prefixTitle=NameLabel(),codeTitle=NameLabel(),privacy=NameLabel(),footer=NameLabel();
+    readonly Label status=NameLabel(),selected=NameLabel(),emptyList=NameLabel();
     readonly TextBox code=new TextBox{MaxLength=20,UseSystemPasswordChar=true};
-    readonly TextBox prefix=new TextBox{Text="资料",MaxLength=80};
+    readonly TextBox prefix=new TextBox{MaxLength=80};
     readonly ComboBox mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
     readonly ListView list=new ListView{View=View.Details,FullRowSelect=true,GridLines=false,HideSelection=false,Dock=DockStyle.Fill};
-    readonly Label status=new Label{TextAlign=ContentAlignment.MiddleLeft};
-    readonly Label selected=new Label{AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
-    readonly Button browse=new Button{Text="选择文件夹"};
-    readonly Button preview=new Button{Text="生成预览"};
-    readonly Button apply=new Button{Text="保存撤销收据并执行"};
-    readonly Button recover=new Button{Text="恢复上次变更"};
-    readonly Button stop=new Button{Text="停止并断开"};
+    readonly Button browse=new Button(),preview=new Button(),apply=new Button(),recover=new Button(),
+      stop=new Button(),language=new Button{UseMnemonic=false};
     readonly Timer monitor=new Timer{Interval=3000};
+    readonly Func<Lease> openLease=()=>new Lease();
 #if TESTS
     readonly string state=Path.Combine(Environment.GetEnvironmentVariable("RB_VISUAL_ONLY"),"unused");
+    internal Window(Func<Lease> openTestLease):this(){openLease=openTestLease;}
 #else
     readonly string state=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"TaskBridge-Receipts");
 #endif
     volatile bool stopping=false;
-    bool busy,waiting,exit;
+    bool busy,waiting,exit,chinese,localizing,customPrefix;
+    string zhStatus="",enStatus="";
     Batch plan;
     List<Item> undoRows;
     Lease lease;
     string selectedRoot;
+
+    internal static bool DefaultChinese(CultureInfo system){return system.TwoLetterISOLanguageName=="zh";}
+    string T(string zh,string en){return chinese?zh:en;}
     Journal Storage(){return new Journal(state);}
-    static string Explain(Exception error){
-      return error is Stop?error.Message:"无法安全完成。请检查权限和恢复收据，未确认的项目请勿覆盖。";
+    static Label NameLabel(){return new Label{TextAlign=ContentAlignment.MiddleLeft,UseMnemonic=false};}
+    void Announce(string zh,string en){zhStatus=zh;enStatus=en;status.Text=T(zh,en);}
+    void Explain(Exception error,string zhMore="",string enMore=""){
+      var stopped=error as Stop;
+      string zh=stopped==null?"无法安全完成。请检查权限和恢复收据，未确认的项目请勿覆盖。":stopped.Message;
+      string en=stopped==null?"Could not finish safely. Check permissions and receipts. Do not overwrite unchecked items.":stopped.English;
+      Announce(zh+zhMore,en+enMore);
     }
-    static void Place(TableLayoutPanel panel, Control control,int x,int y,int span){
-      control.Dock=DockStyle.Fill;
-      control.Margin=new Padding(4);
+    static void Place(TableLayoutPanel panel,Control control,int x,int y,int span){
+      control.Dock=DockStyle.Fill;control.Margin=new Padding(4);
       panel.Controls.Add(control,x,y);
       if(span>1)panel.SetColumnSpan(control,span);
     }
-    static Label NameLabel(string title){return new Label{Text=title,TextAlign=ContentAlignment.MiddleLeft};}
     public Window(){
-      Text="TaskBridge · 本机文件整理";
-      Font=new Font("Microsoft YaHei UI",10);
+      Font=SystemFonts.MessageBoxFont;
       MinimumSize=new Size(760,530);Size=new Size(925,655);
-      StartPosition=FormStartPosition.CenterScreen;
-      AutoScaleMode=AutoScaleMode.Dpi;
-      BackColor=Color.FromArgb(246,248,249);
-      ForeColor=Color.FromArgb(22,52,76);
+      StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
+      BackColor=Color.FromArgb(246,248,249);ForeColor=Color.FromArgb(22,52,76);
       panel.Font=Font;panel.BackColor=BackColor;panel.ForeColor=ForeColor;
       foreach(var percent in new[]{14,28,16,21,21})panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,percent));
       foreach(var height in new[]{45,40,41,45,-1,52,56,42})
         panel.RowStyles.Add(height>0?new RowStyle(SizeType.Absolute,height):new RowStyle(SizeType.Percent,100));
-      Controls.Add(panel);
-      heading.Font=new Font(Font.FontFamily,16,FontStyle.Bold);
-      Place(panel,heading,0,0,2);Place(panel,NameLabel("目录与文件名只在这台电脑上处理。"),2,0,3);
-      mode.Items.AddRange(new object[]{"批量改文件名","扫描空目录（只读）"});mode.SelectedIndex=0;
+      Controls.Add(panel);heading.Font=new Font(Font.FontFamily,16,FontStyle.Bold);
+      Place(panel,heading,0,0,2);Place(panel,privacy,2,0,2);Place(panel,language,4,0,1);
       Place(panel,modeTitle,0,1,1);Place(panel,mode,1,1,1);Place(panel,codeTitle,2,1,1);Place(panel,code,3,1,2);
-      Place(panel,prefixTitle,0,2,1);Place(panel,prefix,1,2,1);
-      Place(panel,modeHint,2,2,3);
-      selected.Text="尚未选择文件夹";Place(panel,selected,0,3,3);Place(panel,browse,3,3,1);Place(panel,preview,4,3,1);
-      list.Columns.Add("原位置",355);list.Columns.Add("预览结果",420);list.ShowItemToolTips=true;
+      Place(panel,prefixTitle,0,2,1);Place(panel,prefix,1,2,1);Place(panel,modeHint,2,2,3);
+      selected.AutoEllipsis=true;
+      Place(panel,selected,0,3,3);Place(panel,browse,3,3,1);Place(panel,preview,4,3,1);
+      list.Columns.Add("",355);list.Columns.Add("",420);list.ShowItemToolTips=true;
       list.SizeChanged+=(o,e)=>{int width=Math.Max(240,(list.ClientSize.Width-24)/2);list.Columns[0].Width=width;list.Columns[1].Width=width;};
-      Place(panel,list,0,4,5);
-      Place(panel,status,0,5,5);
+      var results=new Panel{BackColor=Color.White,BorderStyle=BorderStyle.FixedSingle};
+      list.BorderStyle=BorderStyle.None;
+      emptyList.TextAlign=ContentAlignment.MiddleCenter;emptyList.ForeColor=Color.FromArgb(73,99,117);
+      emptyList.Dock=DockStyle.Fill;emptyList.Padding=new Padding(12);
+      results.Controls.Add(list);results.Controls.Add(emptyList);
+      Place(panel,results,0,4,5);Place(panel,status,0,5,5);
       Place(panel,recover,0,6,2);Place(panel,stop,2,6,1);Place(panel,apply,3,6,2);
-      Place(panel,NameLabel("改名前保存加密收据。断联停止新变更；已改的项目可手动恢复。扫描空目录不写入。"),0,7,5);
+      Place(panel,footer,0,7,5);
       apply.BackColor=Color.FromArgb(22,76,108);apply.ForeColor=Color.White;apply.FlatStyle=FlatStyle.Flat;
-      mode.SelectedIndexChanged+=(o,e)=>{
-        prefix.Enabled=mode.SelectedIndex==0;
-        ControlsState();
-        modeHint.Text=prefix.Enabled?"保留扩展名，名称从 001 开始。":"逐层查找当前为空的目录，只查看，不移动或删除。";
-      };
+      foreach(var b in new[]{language,browse,preview,recover,stop,apply})b.UseMnemonic=false;
+      mode.SelectedIndexChanged+=(o,e)=>{if(!localizing)ControlsState();};
+      prefix.TextChanged+=(o,e)=>{if(!localizing)customPrefix=true;};
+      language.Click+=(o,e)=>SetLanguage(!chinese);
       browse.Click+=(o,e)=>{
-        using(var picker=new FolderBrowserDialog{ShowNewFolderButton=false,Description="选择要整理的普通文件夹"}){
-          if(picker.ShowDialog(this)==DialogResult.OK){
-            selectedRoot=picker.SelectedPath;selected.Text=selectedRoot;list.Items.Clear();
-          }
+        using(var picker=new FolderBrowserDialog{ShowNewFolderButton=false,
+          Description=T("选择要整理的普通文件夹","Choose a regular folder to organize")}){
+          if(picker.ShowDialog(this)==DialogResult.OK)PickFolder(picker.SelectedPath);
         }
       };
       preview.Click+=async(o,e)=>await Preview();
       apply.Click+=async(o,e)=>{if(undoRows!=null)await ConfirmRestore();else await Apply();};
       recover.Click+=(o,e)=>Restore();
-      stop.Click+=(o,e)=>{stopping=true;status.Text="已停止；不再开始新的操作。";if(!busy)Disconnect();};
+      stop.Click+=(o,e)=>{stopping=true;
+        Announce("已停止；不再开始新的操作。","Stopped. No new operations will start.");
+        if(!busy)Disconnect();
+      };
       FormClosing+=(o,e)=>{
         stopping=true;exit=true;
-        if(busy){e.Cancel=true;status.Text="正在停止…";return;}
+        if(busy){e.Cancel=true;Announce("正在停止…","Stopping…");return;}
         monitor.Stop();if(lease!=null)lease.Dispose();
       };
-      monitor.Tick+=async(o,e)=>{
-        if(lease==null||busy||waiting)return;
-        waiting=true;Lease current=lease;
-        bool ok=await Task.Run(()=>current.Live());
-        waiting=false;
-        if(!ok&&current==lease&&!busy){status.Text="连接已断开。请回到网页重新发起。";Disconnect();}
-      };
-      Shown+=(o,e)=>{CheckPending();};
-      status.Text="在网页确认范围，复制连接码并选择模式。";
-      ControlsState();
+      monitor.Tick+=async(o,e)=>await CheckConnection();
+      Shown+=(o,e)=>CheckPending();
+      SetLanguage(DefaultChinese(CultureInfo.CurrentUICulture));
+      Announce("先选模式和文件夹，再从网页取连接码。粘贴后立即点预览或扫描。",
+        "Choose a mode and folder first. Get the code from the site, then paste it and select Preview or Scan.");
+    }
+
+    void SetLanguage(bool useChinese){
+      chinese=useChinese;localizing=true;
+      try{
+        Text=T("TaskBridge · 本机文件整理","TaskBridge · Local files");
+        privacy.Text=T("路径和文件名只留在这台电脑。","Paths and filenames stay on this PC.");
+        footer.Text=T("改名前保存加密收据。断联停止新改名；可在本机恢复。扫描只读。",
+          "Rename receipts are encrypted. Disconnecting stops new changes. Scans never write.");
+        language.Text=T("English","中文");
+        language.AccessibleName=T("Switch to English","切换为中文");
+        modeTitle.Text=mode.AccessibleName=T("模式","Mode");
+        prefixTitle.Text=prefix.AccessibleName=T("命名前缀","Name prefix");
+        codeTitle.Text=code.AccessibleName=T("连接码","Pairing code");
+        browse.Text=T("选择文件夹","Choose folder");
+        recover.Text=T("恢复上次变更","Restore last changes");
+        int active=Math.Max(0,mode.SelectedIndex);
+        mode.BeginUpdate();
+        try{
+          mode.Items.Clear();
+          mode.Items.AddRange(new object[]{T("批量改文件名","Bulk rename"),T("扫描空目录（只读）","Scan empty folders (read-only)")});
+          mode.SelectedIndex=active;
+        }finally{mode.EndUpdate();}
+        // Localization is visual only after a task has begun. Do not overwrite an
+        // entered prefix, change the folder/mode, reacquire a lease or touch receipts.
+        if(!customPrefix&&!busy&&plan==null)prefix.Text=T("资料","Files");
+        emptyList.Text=T("生成预览或扫描后，结果会显示在这里。",
+          "Your preview or scan results will appear here.");
+        selected.AccessibleName=T("所选文件夹","Selected folder");
+        status.Text=T(zhStatus,enStatus);
+        ControlsState();
+        if(plan!=null)ShowRows(plan,undoRows!=null);
+      }finally{localizing=false;}
+    }
+    void PickFolder(string folder){
+      if(busy||plan!=null||String.IsNullOrWhiteSpace(folder))return;
+      selectedRoot=folder;selected.Text=folder;list.Items.Clear();
     }
     void ControlsState(){
       mode.Enabled=code.Enabled=browse.Enabled=preview.Enabled=recover.Enabled=!busy&&plan==null;
-      prefix.Enabled=mode.Enabled&&mode.SelectedIndex==0;
-      bool setup=plan==null;
+      bool setup=plan==null, renaming=mode.SelectedIndex==0;
+      prefix.Enabled=mode.Enabled&&renaming;
       panel.SuspendLayout();
       mode.Visible=modeTitle.Visible=modeHint.Visible=setup;
-      prefix.Visible=prefixTitle.Visible=setup&&mode.SelectedIndex==0;
+      prefix.Visible=prefixTitle.Visible=setup&&renaming;
       browse.Visible=preview.Visible=recover.Visible=setup;
       panel.SetColumnSpan(selected,setup?3:5);
-      panel.RowStyles[1].Height=setup?40:0;panel.RowStyles[2].Height=setup?41:0;
-      code.Visible=codeTitle.Visible=plan==null;
-      heading.Text=undoRows!=null?"恢复改名":plan==null?"本机整理":plan.Empty?"扫描结果 · 只读":"改名预览";
-      apply.Enabled=!busy&&plan!=null&&!plan.Empty&&(lease!=null||undoRows!=null);
-      apply.Text=undoRows==null?"保存撤销收据并执行":undoRows.Count==0?"完成核对":"确认恢复";
-      stop.Text=undoRows!=null?"取消恢复":plan!=null&&plan.Empty?"结束查看":"停止并断开";
-      apply.Visible=!setup&&mode.SelectedIndex==0;
-      preview.Text=mode.SelectedIndex==0?"生成预览":"扫描空目录";
+      panel.RowStyles[1].Height=setup?Math.Max(40,(int)Math.Ceiling(Font.GetHeight()*2.2)):0;
+      panel.RowStyles[2].Height=setup?Math.Max(41,(int)Math.Ceiling(Font.GetHeight()*2.2)):0;
+      code.Visible=codeTitle.Visible=setup;
+      selected.Text=undoRows!=null?plan.Root:selectedRoot??T("尚未选择文件夹","No folder selected");
+      selected.AccessibleDescription=selected.Text;
+      emptyList.Visible=setup;list.Visible=!setup;
+      heading.Text=undoRows!=null?T("恢复改名","Restore file names"):
+        setup?T("本机整理","Organize locally"):
+        plan.Empty?T("空目录 · 只读","Empty folders · read-only"):T("改名预览","Rename preview");
+      modeHint.Text=renaming?T("保留扩展名，编号从 001 开始。","Keep extensions. Numbering starts at 001."):
+        T("逐层查找空目录，不移动或删除。","Find empty folders without moving or deleting them.");
+      apply.Enabled=!busy&&!setup&&!plan.Empty&&(lease!=null||undoRows!=null);
+      apply.Text=undoRows==null?T("保存撤销收据并执行","Save receipt and apply"):
+        undoRows.Count==0?T("完成核对","Finish review"):T("确认恢复","Confirm recovery");
+      stop.Text=undoRows!=null?(busy?T("停止恢复","Stop recovery"):T("取消恢复","Cancel recovery")):
+        !setup&&plan.Empty?T("结束查看","Done viewing"):T("停止并断开","Stop and disconnect");
+      apply.Visible=!setup&&renaming;
+      preview.Text=renaming?T("生成预览","Preview"):T("扫描空目录","Scan");
       stop.Enabled=busy||lease!=null||undoRows!=null;
       stop.Visible=stop.Enabled;
       panel.ResumeLayout(true);
@@ -132,40 +203,58 @@ namespace BridgeFiles {
     void CheckPending(){
       try{
         if(Directory.Exists(state)&&Storage().List().Any(p=>p.EndsWith(".pending")))
-          status.Text="上次执行曾经中断。点“恢复上次变更”核对后恢复，不会自动修改。";
-      }catch{status.Text="暂时无法核对恢复记录，请先检查本机权限。";}
+          Announce("上次执行曾中断。点「恢复上次变更」核对后恢复，不会自动修改。",
+            "The last task was interrupted. Use Restore last changes to review it. Nothing is changed automatically.");
+      }catch{
+        Announce("暂无法核对恢复记录，请检查本机权限。","Could not check recovery receipts. Check permissions on this PC.");
+      }
     }
     void ShowRows(Batch rows,bool undo){
       list.BeginUpdate();list.Items.Clear();
-      list.Columns[0].Text=undo?"当前文件名":rows.Empty?"空文件夹":"原文件名";
-      list.Columns[1].Text=undo?"将恢复为":rows.Empty?"状态":"新文件名";
+      list.Columns[0].Text=undo?T("当前文件名","Current name"):rows.Empty?T("空文件夹","Empty folder"):T("原文件名","Original name");
+      list.Columns[1].Text=undo?T("将恢复为","Restore as"):rows.Empty?T("状态","Status"):T("新文件名","New name");
       foreach(var row in undo?undoRows:rows.Rows){
-        var line=new ListViewItem(undo?new[]{row.Target,row.Source}:new[]{row.Source,row.Target});
+        var line=new ListViewItem(undo?new[]{row.Target,row.Source}:new[]{row.Source,rows.Empty?T("当前为空 · 只读","Empty · read-only"):row.Target});
         if(list.Items.Count%2==1)line.BackColor=Color.FromArgb(242,247,250);
-        line.ToolTipText=line.Text+"   →   "+line.SubItems[1].Text;
-        list.Items.Add(line);
+        line.ToolTipText=line.Text+"   →   "+line.SubItems[1].Text;list.Items.Add(line);
       }
       list.EndUpdate();
     }
-    void Disconnect(){
-      monitor.Stop();var prior=lease;lease=null;
+    void Release(Lease prior){
       if(prior!=null)Task.Run(()=>prior.Dispose());
-      code.Clear();plan=null;undoRows=null;list.Items.Clear();selectedRoot=null;selected.Text="尚未选择文件夹";
-      ControlsState();
-      if(exit&&!busy)Close();
+    }
+    void Disconnect(){
+      monitor.Stop();var prior=lease;lease=null;Release(prior);
+      code.Clear();plan=null;undoRows=null;list.Items.Clear();selectedRoot=null;
+      ControlsState();if(exit&&!busy)Close();
+    }
+    async Task CheckConnection(){
+      if(lease==null||busy||waiting)return;
+      waiting=true;Lease current=lease;
+      bool ok=await Task.Run(()=>current.Live());
+      waiting=false;
+      if(!ok&&current==lease&&!busy){
+        Announce("连接已断开。请回到网页重新取码。","Disconnected. Return to the website to get a new code.");
+        Disconnect();
+      }
     }
     async Task Preview(){
       if(busy||plan!=null)return;
-      if(String.IsNullOrWhiteSpace(selectedRoot)){status.Text="先选一个普通文件夹。";return;}
-      if(code.Text.Trim().Length!=20){status.Text="从网页复制 20 位连接码，再生成预览。";return;}
-      busy=true;stopping=false;ControlsState();list.Items.Clear();status.Text="正在核对授权和目录…";
-      var current=new Lease();var empty=mode.SelectedIndex==1;
+      if(String.IsNullOrWhiteSpace(selectedRoot)){
+        Announce("先选一个普通文件夹。","Choose a regular folder first.");return;
+      }
+      if(code.Text.Trim().Length!=20){
+        Announce("复制网页的 20 位连接码，再点预览或扫描。","Copy the 20-character code, then select Preview or Scan.");return;
+      }
+      busy=true;stopping=false;ControlsState();list.Items.Clear();
+      Announce("正在核对授权和目录…","Checking the code and folder…");
+      var current=openLease();var empty=mode.SelectedIndex==1;
       var root=selectedRoot;string input=code.Text.Trim(),stem=prefix.Text;
       try{
         Batch batch=await Task.Run(()=>{
-          if(stopping)throw new Stop("已停止。");
+          if(stopping)throw new Stop("已停止。","Stopped.");
           current.Claim(input,empty);
-          if(stopping)throw new Stop("已停止。");
+          if(stopping)throw new Stop("已停止。","Stopped.");
           var clock=System.Diagnostics.Stopwatch.StartNew();
           var b=Batch.Preview(root,empty,stem,()=>{
             if(stopping)return false;
@@ -173,61 +262,74 @@ namespace BridgeFiles {
             clock.Restart();return current.Live()&&!stopping;
           });
           if(!empty)b.Validate();
-          if(stopping||!current.Live())throw new Stop("连接已断开。未作更改。");
+          if(stopping||!current.Live())throw new Stop("连接已断开。未作更改。","Disconnected. Nothing was changed.");
           return b;
         });
-        if(stopping){current.Dispose();return;}
-        lease=current;code.Clear();plan=batch;monitor.Start();
-        ShowRows(plan,false);
-        status.Text=empty?"只读扫描完成。发现 "+batch.Rows.Count+" 个空目录，未作任何更改。":"预计处理 "+batch.Rows.Count+" 项。跳过 "+batch.Skipped+" 个不适用的项目。请核对上方列表。";
-      }catch(Exception e){current.Dispose();code.Clear();status.Text=Explain(e)+" 请从网页重新获取连接码。";}
-      finally{busy=false;ControlsState();if(stopping||exit)Disconnect();}
+        if(stopping){Release(current);return;}
+        lease=current;code.Clear();plan=batch;monitor.Start();ShowRows(plan,false);
+        if(empty)Announce("发现 "+batch.Rows.Count+" 个空文件夹，未作更改。",
+          "Found "+batch.Rows.Count+" empty folders. Nothing changed.");
+        else Announce("预计改名 "+batch.Rows.Count+" 项，跳过 "+batch.Skipped+" 项。请核对列表。",
+          "Preview: "+batch.Rows.Count+" to rename, "+batch.Skipped+" skipped. Review the list.");
+      }catch(Exception e){
+        Release(current);code.Clear();Explain(e," 请从网页重新取码。"," Get a new code from the website.");
+      }finally{busy=false;ControlsState();if(stopping||exit)Disconnect();}
+    }
+    ReviewDialog RenameReview(Batch batch){
+      string zh="只改刚才预览的 "+batch.Rows.Count+" 项：\r\n"+batch.Root+
+        "\r\n\r\n不会覆盖文件。你同意在本机保存当前 Windows 用户加密的撤销收据：\r\n"+state;
+      string en="Only rename the "+batch.Rows.Count+" items just reviewed:\r\n"+batch.Root+
+        "\r\n\r\nNo files will be overwritten. By confirming, you agree to save a recovery receipt encrypted for the current Windows user on this PC:\r\n"+state;
+      return new ReviewDialog(T("核对改名范围","Review rename scope"),T(zh,en),
+        T("确认执行","Confirm rename"),T("取消","Cancel"));
     }
     async Task Apply(){
       if(busy||plan==null||plan.Empty||lease==null)return;
       var b=plan;var current=lease;
-      var note="只处理刚才预览的 "+b.Rows.Count+" 项。\r\n"+b.Root+"\r\n\r\n"+
-       "不会覆盖同名文件。\r\n"+
-       "同意在此电脑保存当前用户加密的撤销收据：\r\n"+state+"\r\n\r\n确认执行？";
-      if(MessageBox.Show(this,note,"确认范围",MessageBoxButtons.OKCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.OK)return;
+      using(var dialog=RenameReview(b)){
+        if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+      }
       if(b!=plan||lease!=current||stopping)return;
-      busy=true;ControlsState();status.Text="正在处理，随时可以停止。";int count=0;
+      busy=true;ControlsState();int count=0;
+      Announce("正在处理，随时可以停止。","Working. You can stop at any time.");
       try{
         await Task.Run(()=>b.Apply(Storage(),()=>!stopping&&current.Live()&&!stopping,n=>count=n));
-        status.Text="已完成 "+count+" 项，恢复收据已保存。";
-      }catch(Exception e){status.Text=Explain(e)+" 已处理 "+count+" 项。";}
+        Announce("已完成 "+count+" 项，恢复收据已保存。","Renamed "+count+" items. The recovery receipt was saved.");
+      }catch(Exception e){Explain(e," 已处理 "+count+" 项。"," "+count+" items changed.");}
       finally{busy=false;Disconnect();}
     }
     void Restore(){
       if(busy||plan!=null)return;
       try{
-        if(!Directory.Exists(state)){status.Text="没有本机恢复记录。";return;}
+        if(!Directory.Exists(state)){Announce("没有本机恢复记录。","No local recovery receipts.");return;}
         var j=Storage();string[] files=j.List();
-        if(files.Length==0){status.Text="没有可恢复的记录。";return;}
+        if(files.Length==0){Announce("没有可恢复的记录。","No changes to recover.");return;}
         var batch=j.Load(files[0]);undoRows=batch.Restorable();
-        stopping=false;plan=batch;mode.SelectedIndex=0;code.Clear();selected.Text=batch.Root;
+        stopping=false;plan=batch;mode.SelectedIndex=0;code.Clear();
         ShowRows(batch,true);ControlsState();
-        status.Text=undoRows.Count==0?"这次没有实际变更。完成核对只归档收据。":
-          "核对列表中的 "+undoRows.Count+" 个文件。只在本机按原路径恢复，不会覆盖。";
-      }catch(Exception e){status.Text=Explain(e);Disconnect();}
+        if(undoRows.Count==0)Announce("这次未发生变更。完成核对只归档收据。","No files changed. Finishing the review only archives the receipt.");
+        else Announce("核对列表中的 "+undoRows.Count+" 个文件。只在本机按原路径恢复，不会覆盖。",
+          "Review these "+undoRows.Count+" files. Recovery uses the original local paths and never overwrites.");
+      }catch(Exception e){Explain(e);Disconnect();}
     }
     async Task ConfirmRestore(){
       if(busy||plan==null||undoRows==null)return;
       busy=true;stopping=false;ControlsState();var rows=undoRows;var batch=plan;
-      status.Text="正在核对原文件…";
+      Announce("正在核对原文件…","Checking the original files…");
       try{
         int n=await Task.Run(()=>batch.Undo(Storage(),rows,()=>!stopping));
-        status.Text=n==0?"收据已核销，没有更改文件。":"已恢复 "+n+" 项。";
-      }catch(Exception e){status.Text=Explain(e);}
+        if(n==0)Announce("收据已核销，没有更改文件。","Receipt archived. No files changed.");
+        else Announce("已恢复 "+n+" 项。","Recovered "+n+" items.");
+      }catch(Exception e){Explain(e);}
       finally{busy=false;Disconnect();}
     }
     [STAThread] static void Main(){
       ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
-      using(var guard=new System.Threading.Mutex(true,@"Local\TaskBridge-FileHelp-Single",out dummy)){
-        if(!dummy)return;
+      bool ownsApp;
+      using(var guard=new System.Threading.Mutex(true,@"Local\TaskBridge-FileHelp-Single",out ownsApp)){
+        if(!ownsApp)return;
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Application.Run(new Window());
       }
     }
-    static bool dummy;
   }
 }

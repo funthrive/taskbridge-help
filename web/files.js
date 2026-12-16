@@ -29,7 +29,7 @@ function buildFiles({$,lang,valid,session,report,send}){
       ended:'本机工具已断开。可直接重新取码，不用重新下载。',
       code:'一次性连接码',copy:'复制连接码',download:'下载 Windows x64 工具',details:'核对文件与保留内容',
       timeLeft:'剩余 {seconds} 秒 · 保持此页在线',
-      save:'程序无需安装，未签名，请遵循 Windows 安全提示。下载的程序和你同意保存的加密改名收据不会自动删除。断联停止新操作，可在本机恢复已改的名称。',
+      save:'程序无需安装，未签名，并可切换中英文。请遵循 Windows 安全提示。下载的程序和你同意保存的加密改名收据不会自动删除。断联停止新操作，可在本机恢复已改的名称。',
       steps:['选模式','准备电脑','本机处理']
     },
     en:{
@@ -50,7 +50,7 @@ function buildFiles({$,lang,valid,session,report,send}){
       off:'No file naming model is connected. Files are not read or renamed.',noApp:'The PC tool is not available from this site yet.',
       prepTitle:'Get the PC ready first',
       renamePrep:'Open the Windows app. Choose Bulk rename (批量改文件名), use Choose folder (选择文件夹), and set a prefix. Leave the app open.',
-      emptyPrep:'Open the Windows app. Choose Read-only scan (扫描空目录（只读）) and use Choose folder (选择文件夹). Leave the app open.',
+      emptyPrep:'Open the Windows app. Choose Scan empty folders (read-only) / 扫描空目录（只读）, then Choose folder (选择文件夹). Leave the app open.',
       ready:'Free. Get the code when the PC is ready. It expires 90 seconds after issuance.',
       renameInstructions:'Paste it into Pairing code (连接码), then immediately select Preview (生成预览). Pasting alone does not connect.',
       emptyInstructions:'Paste it into Pairing code (连接码), then immediately select Scan (扫描空目录). Pasting alone does not connect.',
@@ -60,7 +60,7 @@ function buildFiles({$,lang,valid,session,report,send}){
       ended:'The PC tool disconnected. You can get a new code without another download.',
       code:'One-time pairing code',copy:'Copy code',download:'Download Windows x64 app',details:'Verify the file and what stays',
       timeLeft:'{seconds}s left · Keep this page online',
-      save:'The app is portable, unsigned, and has Chinese controls. Follow Windows security prompts. The download and encrypted rename receipts you agree to save remain on your device. Disconnecting stops new operations. Recover completed changes locally.',
+      save:'The app is portable and unsigned. It supports Chinese and English; use the language button in the app. Follow Windows security prompts. The download and encrypted rename receipts you agree to save remain on your device. Disconnecting stops new operations. Recover completed changes locally.',
       steps:['Mode','Prepare PC','On PC']
     }
   };

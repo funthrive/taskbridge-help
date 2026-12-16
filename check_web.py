@@ -125,6 +125,60 @@ def native_pair(page,kind,drop,binary):
                     page.context.set_offline(False)
 
 
+def native_window_pair(page,locale,kind,runner,network_loss=False):
+    """Off-screen native form, with a synthetic chosen folder and real lease API."""
+    with TemporaryDirectory(prefix='sandbox-live-',dir=runner.parent) as fixture:
+        root=Path(fixture).resolve()
+        assert root.parent==runner.parent.resolve()
+        (root/'fixtures.only').write_text('synthetic')
+        (root/'unrelated.txt').write_text('mine')
+        out=root/'ui-fixture-pair'
+        out.mkdir()
+        data=root/'data'
+        data.mkdir()
+        names=['fixture-甲','fixture-2','Fixture-C with a very long descriptive name']
+        for name in names:
+            if kind=='empty':
+                (data/name).mkdir()
+            else:
+                (data/(name+'.txt')).write_text(name,encoding='utf8')
+        env={k:os.environ[k] for k in ('SystemRoot','WINDIR','LOCALAPPDATA','USERPROFILE','TEMP','TMP') if k in os.environ}
+        env.update(RB_TEST_ORIGIN=page.url.rstrip('/'),RB_TEST_ROOT=str(root),
+            RB_VISUAL_ONLY=str(out),RB_TEST_LOCALE=locale,RB_TEST_MODE=kind)
+        with ThreadPoolExecutor(max_workers=1) as stream:
+            proc=subprocess.Popen([str(runner),'--pair-window'],env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,text=True,encoding='utf-8',errors='replace',
+                creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                proc.stdin.write(page.input_value('#pairNumber')+'\n');proc.stdin.flush()
+                line=stream.submit(proc.stdout.readline).result(timeout=14).strip()
+                assert line=='PAIRED',line
+                expect(page.locator('#fileStatus')).to_contain_text('本机工具已连接' if locale=='zh-CN' else 'PC tool connected')
+                if network_loss:
+                    page.context.set_offline(True)
+                    expect(page.locator('#entry')).to_be_visible(timeout=11000)
+                else:
+                    page.click('#cancel')
+                    notice='已清除' if locale=='zh-CN' else 'Cleared'
+                    expect(page.locator('#notice')).to_contain_text(notice)
+                proc.stdin.write('withdrawn\n');proc.stdin.flush()
+                line=stream.submit(proc.stdout.readline).result(timeout=14).strip()
+                assert line=='LOCALIZED-REVOKED',line
+                assert proc.wait(timeout=4)==0
+                expected=names if kind=='empty' else [x+'.txt' for x in names]
+                assert sorted(p.name for p in data.iterdir())==sorted(expected)
+                assert not (out/'unused').exists()
+                if kind=='rename':
+                    assert [(data/(x+'.txt')).read_text(encoding='utf8') for x in names]==names
+                else:
+                    assert all(not list((data/x).iterdir()) for x in names)
+            finally:
+                if proc.poll() is None:proc.kill();proc.wait(timeout=4)
+                proc.stdin.close();proc.stdout.close()
+                if network_loss:
+                    page.context.set_offline(False)
+
+
 def file_checks(browser):
     with visit(browser,Desk()) as page:
         page.click('#start');page.click('#fileTab');page.click('#fileReview')
@@ -284,6 +338,23 @@ def file_checks(browser):
                 expect(page.locator('#notice')).to_contain_text('已结束')
             assert not desk.rooms
         print('PASS browser + .NET lease:',kind,drop or 'normal','+ verified recovery' if kind=='rename' else '+ no writes')
+    tasks=[('zh-CN','rename',False),('en-US','rename',False),('zh-CN','empty',False),('en-US','empty',False),
+           ('zh-CN','rename',True),('en-US','empty',True)]
+    for locale,kind,offline in tasks:
+        native_desk=Desk(lease=7 if offline else 18)
+        with visit(browser,native_desk,locale,390,package=payload) as page:
+            page.click('#start');page.click('#fileTab')
+            page.click('#fileChoices [data-mode='+kind+']')
+            page.click('#fileReview');page.click('#fileLink')
+            expect(page.locator('#pairNumber')).to_be_visible()
+            native_window_pair(page,locale,kind,binary.with_name('VisualChecks.exe'),network_loss=offline)
+            if not offline:
+                page.click('#end')
+            else:
+                assert not native_desk.rooms
+        print('PASS native UI via real lease:',locale,kind,'offline expiry' if offline else 'withdrawal',
+              'chosen local folder, language switch and old-code failure')
+
 
 
 def main():

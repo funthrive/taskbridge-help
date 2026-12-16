@@ -41,25 +41,31 @@ namespace BridgeFiles {
         using(var rep=(HttpWebResponse)req.GetResponse()){
           if(rep.StatusCode!=HttpStatusCode.OK||rep.ContentLength>1024||
             !rep.ContentType.StartsWith("application/json",StringComparison.OrdinalIgnoreCase))
-            throw new Stop("连接响应无效。");
+            throw new Stop("连接响应无效。","The connection response was invalid.");
           using(var stream=rep.GetResponseStream()){
             byte[] buffer=new byte[1025];int n=0,t;
             while(n<buffer.Length&&(t=stream.Read(buffer,n,buffer.Length-n))>0)n+=t;
-            if(n>1024)throw new Stop("连接响应无效。");
+            if(n>1024)throw new Stop("连接响应无效。","The connection response was invalid.");
             return codec.Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(buffer,0,n));
           }
         }
       }catch(WebException e){
+        var response=e.Response as HttpWebResponse;
+        int status=response==null?0:(int)response.StatusCode;
         if(e.Response!=null)e.Response.Close();
-        throw new Stop("无法连接。请检查网页是否仍在线、连接码和模式是否匹配。");
+        if(path=="claim"&&(status==401||status==403))
+          throw new Stop("连接码过期、已用过或与模式不符。工具和所选目录不用重来。","The code expired, has been used, or does not match the mode. Keep this app and folder open.");
+        if(path=="claim"&&status==429)
+          throw new Stop("尝试太频繁，请稍后重试。","Too many attempts. Wait a moment before trying again.");
+        throw new Stop("无法连接。请检查网页是否仍在线、连接码和模式是否匹配。","Could not connect. Keep the web page online and check the mode and code.");
       }
     }
     public void Claim(string code,bool empty){
-      if(!Regex.IsMatch(code,"^[A-Fa-f0-9]{20}$"))throw new Stop("请从网页复制 20 位一次性连接码。");
+      if(!Regex.IsMatch(code,"^[A-Fa-f0-9]{20}$"))throw new Stop("请从网页复制 20 位一次性连接码。","Copy the 20-character one-time code from the website.");
       lock(monitor){
         var r=Post("claim",new {code=code,mode=empty?"empty":"rename"});
         if(r==null||r.Count!=1||!r.ContainsKey("device")||!Regex.IsMatch(r["device"] as string??"","^[A-Za-z0-9_-]{43}$"))
-          throw new Stop("无法核对本次授权。");
+          throw new Stop("无法核对本次授权。","Could not verify this authorization.");
         bearer=(string)r["device"];
       }
     }
