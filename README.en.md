@@ -14,9 +14,10 @@
 ### Use it
 
 1. Open the website with the operator's access code. Choose a text or file task. Text tasks work on phones too.
-2. Review the scope. For file tasks, download the operator's Windows x64 tool and verify its source and SHA-256. This repository does not ship a binary tied to a particular website.
-3. Copy the single-use pairing code into the PC tool within 90 seconds. Select the folder on your PC. The site never receives your filenames, paths, files, or scan results.
-4. Review and confirm a rename. TaskBridge asks before saving an encrypted recovery receipt. When the connection expires, no new unauthorized rename begins. Use the recovery preview to review and reverse completed renames. Empty-folder scans are read-only and create no receipt.
+2. Review the scope. Download and open the operator's Windows x64 app first, or reuse the copy already open. Verify the source and SHA-256 and follow Windows security prompts. This repository does not ship an instance-specific binary.
+3. **Get the PC ready before requesting the code.** In the app, choose Bulk rename (批量改文件名) or Read-only scan (扫描空目录（只读）), use Choose folder (选择文件夹), and set the prefix for renaming. Leave the app and this page open. On the site, select **Confirm scope and get code** as the last step.
+4. The code is single-use and expires **90 seconds after issuance**. Paste it into Pairing code (连接码), then immediately select Preview (生成预览) or Scan (扫描空目录). Pasting alone does not connect. If the code expires, request a new one on the same page; keep the same app and folder. The Windows app currently uses Chinese labels.
+5. Review the rename and choose Save receipt and apply (保存撤销收据并执行). After the connection expires, no new unauthorized rename begins. Use Restore last changes (恢复上次变更) to review and reverse completed changes. Read-only scans create no receipt. The site never receives file names, paths, files, or scan results.
 
 Disconnecting does not delete the downloaded EXE, TXT files you saved, or receipts you agreed to retain. No installed service, background task receiver, or persisted pairing token. File operations require Windows x64, .NET Framework 4.8, and a local fixed NTFS drive. No overwrite, swaps, or junction traversal. Pause any sync software before renaming.
 
