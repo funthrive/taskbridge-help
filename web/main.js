@@ -171,13 +171,13 @@ function valid(){
 }
 async function tick(){
   if(!valid()||pinging)return;
-  const bearer=token,start=Date.now();
+  const bearer=token,start=Date.now(),sentAt=performance.now();
   pinging=true;
   try{
     const response=await api('pulse',{},bearer);
     if(bearer!==token||!valid())return;
     until=start+info.lease*1000;
-    files.sync(response);online=true;
+    files.sync(response,sentAt);online=true;
   }catch(e){
     if(bearer!==token)return;
     if(e.message==='ended'){finish(false);return;}

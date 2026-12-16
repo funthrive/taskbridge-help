@@ -197,6 +197,36 @@ class HTTPTests(unittest.TestCase):
         self.call('live',{},device,401)
         self.call('link',req,token,app=app)
 
+    def test_prepare_has_no_countdown_and_renew_needs_no_download(self):
+        now=[400.]
+        self.desk.clock=lambda: now[0]
+        self.desk.gate=SampleGate()
+        app=self.packed()
+        token=self.start()
+        def advance(seconds):
+            for _ in range(seconds):
+                now[0]+=1
+                if _%10==0:
+                    self.call('pulse',{},token)
+
+        advance(100)
+        self.assertFalse(self.call('pulse',{},token)['pending'])
+        self.assertFalse(self.desk.gate.calls)
+        req=dict(mode='rename',confirm=True)
+        first=self.call('link',req,token,app=app)
+        self.assertEqual(first['seconds'],90)
+        # Copying or pasting never claims the code.
+        advance(90)
+        self.call('claim',dict(code=first['code'],mode='rename'),status=401)
+        retry=self.call('link',req,token,app=app)
+        self.assertNotEqual(retry['code'],first['code'])
+        self.assertEqual(retry['seconds'],90)
+        device=self.call('claim',dict(code=retry['code'],mode='rename'))['device']
+        self.assertTrue(self.call('live',{},device)['live'])
+        self.assertEqual(len(self.desk.gate.calls),2)
+        self.call('end',{},token)
+        self.call('live',{},device,401)
+
     def test_pair_attempts_limited(self):
         for _ in range(10):
             self.call('claim',dict(code='A'*20,mode='rename'),status=401)

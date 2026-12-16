@@ -92,3 +92,9 @@ textarea::placeholder{color:#6b8090}
 #files summary{cursor:pointer;min-height:38px;padding:5px 0}
 #sha{font-family:monospace;font-size:.83rem}
 @media(max-width:420px){#fileChoices{grid-template-columns:1fr}#fileChoices button{display:flex;gap:10px;align-items:center;justify-content:space-between}#fileChoices small{flex:none;margin:0}}
+#getApp h3{margin:8px 0 5px;font-size:1rem;color:var(--brand)}
+#filePrep,#fileStatus{overflow-wrap:anywhere}
+#filePrep{margin:0;line-height:1.65}
+.pairActions{justify-content:space-between;align-items:baseline;flex-wrap:wrap}
+#pairTimer{font-variant-numeric:tabular-nums}
+@media(max-width:420px){#fileLink,#fileDownload{min-height:44px}}

@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import os
 import hashlib
 import subprocess
+from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
 from playwright.sync_api import sync_playwright, expect
 
@@ -19,7 +20,7 @@ def snap(page, label):
         Path(target).mkdir(parents=True,exist_ok=True)
         offset=page.evaluate('scrollY')
         page.evaluate('scrollTo(0,0)')
-        page.screenshot(path=Path(target)/(label+'.png'),full_page=True)
+        page.screenshot(path=Path(target)/(label+'.png'),full_page=True,mask=[page.locator('#pairNumber')])
         page.evaluate('(y)=>scrollTo(0,y)',offset)
 
 
@@ -156,6 +157,16 @@ def file_checks(browser):
         page.click('#fileChoices [data-mode=empty]');page.click('#fileReview')
         expect(page.locator('#fileScope')).to_contain_text('只读')
         expect(page.locator('#fileLink')).to_be_enabled()
+        expect(page.locator('#pairNumber')).to_be_hidden()
+        for language in ('zh-CN','en'):
+            assert page.locator('html').get_attribute('lang')==language
+            expect(page.locator('#filePrep')).to_contain_text('选择文件夹')
+            for width in (320,390,768,1366):
+                page.set_viewport_size({'width':width,'height':825})
+                bounds(page)
+                assert page.locator('#filePrep').evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+            page.click('#lang')
+        page.set_viewport_size({'width':390,'height':825})
         page.click('#getApp summary')
         expect(page.locator('#sha')).to_contain_text(hashlib.sha256(payload).hexdigest())
         bounds(page)
@@ -172,6 +183,87 @@ def file_checks(browser):
         page.click('#cancel')
         expect(page.locator('#taskTitle')).to_be_visible()
         page.click('#end')
+    clock=[0.]
+    fresh=Desk(clock=lambda:monotonic()+clock[0])
+
+    def waited(seconds):
+        # Advance server time while keeping the effect of the active tab heartbeat.
+        with fresh.lock:
+            clock[0]+=seconds
+            for room in fresh.rooms.values():
+                room.pulse+=seconds
+
+    with visit(browser,fresh,'en-US',320,package=payload) as page:
+        page.click('#start');page.click('#fileTab');page.click('#fileReview')
+        expect(page.locator('#filePrep')).to_contain_text('Choose folder (选择文件夹)')
+        expect(page.locator('#fileLink')).to_have_text('PC ready? Get code')
+        expect(page.locator('#fileDownload')).to_be_visible()
+        expect(page.locator('#pairNumber')).to_be_hidden()
+        bounds(page)
+        snap(page,'08-ready-first-en-320')
+        old_pulse=[]
+        def hold_old_pulse(route):
+            if not old_pulse:
+                old_pulse.append(route)
+            else:
+                route.fallback()
+
+        # Model a heartbeat sent before issuance but delivered after it.
+        page.route('**/api/pulse',hold_old_pulse)
+        waited(100)
+        with page.expect_request('**/api/pulse',timeout=4500):
+            pass
+        page.click('#fileLink')
+        expect(page.locator('#fileStatus')).to_contain_text('Pasting alone does not connect')
+        expect(page.locator('#pairNumber')).to_be_visible()
+        before=page.input_value('#pairNumber')
+        assert len(old_pulse)==1
+        old_pulse[0].fulfill(json=dict(live=True,paired=False,pending=False))
+        page.unroute('**/api/pulse',hold_old_pulse)
+        page.wait_for_function('() => !pinging')
+        expect(page.locator('#pairNumber')).to_have_value(before)
+        expect(page.locator('#fileDownload')).to_be_hidden()
+        bounds(page)
+        snap(page,'09-active-code-en-320')
+
+        def adapter(action,body,bearer=''):
+            # Synthetic client over the actual same-origin API. No real credentials.
+            return page.evaluate("""async ({action,body,bearer})=>{
+              const headers={'Content-Type':'application/json'};
+              if(bearer)headers.Authorization='Bearer '+bearer;
+              const r=await fetch('/api/'+action,{
+                method:'POST',headers,body:JSON.stringify(body)
+              });
+              return {status:r.status,value:await r.json()};
+            }""",dict(action=action,body=body,bearer=bearer))
+
+        joined=adapter('claim',dict(mode='rename',code=before))
+        assert joined['status']==200
+        expect(page.locator('#fileStatus')).to_contain_text('PC tool connected')
+        expect(page.locator('#pairNumber')).to_have_value('')
+        assert adapter('detach',{},joined['value']['device'])['status']==200
+        expect(page.locator('#fileStatus')).to_contain_text('tool disconnected')
+        page.click('#fileLink')
+        expect(page.locator('#pairNumber')).to_be_visible()
+        stale=page.input_value('#pairNumber')
+        assert stale!=before
+        waited(91)
+        expect(page.locator('#fileStatus')).to_contain_text('Code expired')
+        expect(page.locator('#pairNumber')).to_have_value('')
+        assert adapter('claim',dict(mode='rename',code=stale))['status']==401
+        expect(page.locator('#fileLink')).to_have_text('Get a new code')
+        expect(page.locator('#fileDownload')).to_be_hidden()
+        bounds(page)
+        snap(page,'10-renew-expired-en-320')
+        page.click('#fileLink')
+        expect(page.locator('#pairNumber')).to_be_visible()
+        assert page.input_value('#pairNumber') not in (before,stale)
+        page.click('#pairCopy')
+        assert page.evaluate('window.testClipboard')==page.input_value('#pairNumber')
+        page.click('#end')
+        expect(page.locator('#notice')).to_contain_text('Session ended')
+        assert not fresh.rooms
+    print('PASS real browser: prepare beyond 90 seconds, claim, expiry, renew; balanced bilingual views at 320/390/768/1366')
     if not binary:
         print('Native pairing skipped: RB_HELP_TEST_PACKAGE not set')
         return
@@ -186,7 +278,7 @@ def file_checks(browser):
             expect(page.locator('#textTab')).to_be_disabled()
             native_pair(page,kind,drop,binary.with_name('LeaseChecks.exe'))
             if not drop:
-                expect(page.locator('#fileStatus')).to_contain_text('已结束')
+                expect(page.locator('#fileStatus')).to_contain_text('已断开')
             if drop!='offline':
                 page.click('#end')
                 expect(page.locator('#notice')).to_contain_text('已结束')

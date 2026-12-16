@@ -14,14 +14,23 @@ function buildFiles({$,lang,valid,session,report,send}){
       namesScope:'预留：只根据你确认的名称生成建议，采用前逐项预览。',
       translateScope:'预留：只翻译你确认的名称，不传路径和文件内容。',
       boundary:'目录在 Windows 本机选择。网页不接收文件、路径和文件名。',
-      review:'查看处理范围',back:'换一种方式',confirm:'确认范围，获取连接码',
-      readonly:'只读',emptyReady:'本次免费。下载并打开电脑工具，选择“扫描空目录”后配对。扫描结果只在电脑上显示。',emptyDone:'本机工具已连接。扫描结果仅在电脑上显示，不修改文件。',waiting:'待接入',off:'文件命名模型未接入。不会读取文件或执行更名。',noApp:'本机工具尚未在此站发布。',
-      ready:'本次免费。在电脑上下载并打开工具，用连接码配对。核对本机预览后才会更改。',
-      instructions:'保持本页在线。在本机工具中选择相同模式，粘贴连接码。连接码 90 秒内有效，只用一次。',
-      done:'本机工具已连接。请在电脑上核对预览，确认后再执行。',expired:'连接码已失效或本次操作已结束。可再次确认。',
-      code:'一次性连接码',copy:'复制连接码',download:'下载 Windows 64 位工具',details:'核对文件与保留内容',
-      save:'程序无需安装，未签名。下载的程序和你同意保存的加密改名收据不会自动删除。断联停止新操作，可在本机恢复已改的名称。',
-      steps:['选模式','确认范围','本机处理']
+      review:'查看处理范围',back:'换一种方式',confirm:'电脑已准备好，取码',again:'获取新连接码',
+      readonly:'只读',emptyDone:'本机工具已连接。扫描结果只在电脑上显示，不修改文件。',waiting:'待接入',
+      off:'文件命名模型未接入。不会读取文件或执行更名。',noApp:'本机工具尚未在此站发布。',
+      prepTitle:'先在电脑上准备好',
+      renamePrep:'打开已下载的工具，选「批量改文件名」，点「选择文件夹」，设置前缀。保持工具打开。',
+      emptyPrep:'打开已下载的工具，选「扫描空目录（只读）」，点「选择文件夹」。保持工具打开。',
+      ready:'本次免费。准备好再取码，90 秒从签发时开始计时。',
+      renameInstructions:'把码粘贴进「连接码」，马上点「生成预览」。只粘贴不会完成连接。',
+      emptyInstructions:'把码粘贴进「连接码」，马上点「扫描空目录」。只粘贴不会完成连接。',
+      done:'本机工具已连接。请在电脑上核对预览，确认后再执行。',
+      expired:'连接码已过期。工具和文件夹都不用重来，取新码替换旧码即可。',
+      checking:'连接码时间已到，正在核对是否已连上电脑。',
+      ended:'本机工具已断开。可直接重新取码，不用重新下载。',
+      code:'一次性连接码',copy:'复制连接码',download:'下载 Windows x64 工具',details:'核对文件与保留内容',
+      timeLeft:'剩余 {seconds} 秒 · 保持此页在线',
+      save:'程序无需安装，未签名，请遵循 Windows 安全提示。下载的程序和你同意保存的加密改名收据不会自动删除。断联停止新操作，可在本机恢复已改的名称。',
+      steps:['选模式','准备电脑','本机处理']
     },
     en:{
       title:'Organize files on a PC',rename:'Bulk rename',empty:'Find empty folders',
@@ -36,28 +45,48 @@ function buildFiles({$,lang,valid,session,report,send}){
       namesScope:'Planned: review each proposed name before accepting it.',
       translateScope:'Planned: translate only approved names without paths or file contents.',
       boundary:'Choose the folder on your Windows PC. The site receives no files, names or paths.',
-      review:'Review scope',back:'Change mode',confirm:'Confirm scope and get code',
-      readonly:'Read only',emptyReady:'Free. Open the PC tool and select the empty-folder scan. Results stay on the PC.',emptyDone:'PC tool connected. Results stay on the PC. Files will not change.',waiting:'Planned',off:'No file naming model is connected. Files are not read or renamed.',noApp:'The PC tool is not available from this site yet.',
-      ready:'Free. Download and open the PC tool to pair. Review the local preview before changing anything.',
-      instructions:'Keep this page online. Choose the same mode in the PC tool and paste this one-time code within 90 seconds.',
-      done:'PC tool connected. Check the local preview before confirming on the PC.',expired:'Code expired or task finished. You can confirm again.',
+      review:'Review scope',back:'Change mode',confirm:'PC ready? Get code',again:'Get a new code',
+      readonly:'Read only',emptyDone:'PC tool connected. Results stay on the PC. Files will not change.',waiting:'Planned',
+      off:'No file naming model is connected. Files are not read or renamed.',noApp:'The PC tool is not available from this site yet.',
+      prepTitle:'Get the PC ready first',
+      renamePrep:'Open the Windows app. Choose Bulk rename (批量改文件名), use Choose folder (选择文件夹), and set a prefix. Leave the app open.',
+      emptyPrep:'Open the Windows app. Choose Read-only scan (扫描空目录（只读）) and use Choose folder (选择文件夹). Leave the app open.',
+      ready:'Free. Get the code when the PC is ready. It expires 90 seconds after issuance.',
+      renameInstructions:'Paste it into Pairing code (连接码), then immediately select Preview (生成预览). Pasting alone does not connect.',
+      emptyInstructions:'Paste it into Pairing code (连接码), then immediately select Scan (扫描空目录). Pasting alone does not connect.',
+      done:'PC tool connected. Review the preview on the PC before confirming a rename.',
+      expired:'Code expired. Keep the app and folder open. Get a new code and replace the old one.',
+      checking:'Time is up. Checking whether the PC connected.',
+      ended:'The PC tool disconnected. You can get a new code without another download.',
       code:'One-time pairing code',copy:'Copy code',download:'Download Windows x64 app',details:'Verify the file and what stays',
-      save:'Portable, unsigned app (Chinese). The download and encrypted rename receipts you agree to save remain on your device. Disconnecting stops new operations. Recover any completed changes locally.',
-      steps:['Mode','Scope','On PC']
+      timeLeft:'{seconds}s left · Keep this page online',
+      save:'The app is portable, unsigned, and has Chinese controls. Follow Windows security prompts. The download and encrypted rename receipts you agree to save remain on your device. Disconnecting stops new operations. Recover completed changes locally.',
+      steps:['Mode','Prepare PC','On PC']
     }
   };
   const modes=['rename','empty','content','names','translate'];
   const say=name=>messages[lang()][name];
   const text=(id,value)=>{if($(id).textContent!==value)$(id).textContent=value;};
-  let mode='rename',review=false,phase='ready',cfg=null,busy=false,active=false,online=false,issued=0,downloading=false;
-  const locked=()=>['instructions','done'].includes(phase);
+  let mode='rename',review=false,phase='ready',cfg=null,busy=false,active=false,online=false;
+  let acceptedAt=0,deadline=0,downloading=false;
+  const locked=()=>phase==='instructions'||phase==='done';
+  const remaining=()=>Math.max(0,Math.ceil((deadline-performance.now())/1000));
   function clear(){
-    $('pairNumber').value='';mode='rename';review=false;phase='ready';issued=0;active=false;
+    $('pairNumber').value='';mode='rename';review=false;phase='ready';acceptedAt=deadline=0;active=false;
   }
-  function sync(reply){
-    if(!locked()||!active)return;
+  function sync(reply,sentAt){
+    // An older heartbeat can be delivered after the new code. Ignore it.
+    if(!locked()||!active||sentAt<acceptedAt)return;
+    acceptedAt=sentAt;
     if(reply.paired){phase='done';$('pairNumber').value='';}
-    else if(!reply.pending&&Date.now()-issued>1200){phase='expired';$('pairNumber').value='';}
+    else if(!reply.pending){
+      const focused=document.activeElement;
+      phase=phase==='done'?'ended':'expired';
+      $('pairNumber').value='';
+      if(focused===$('pairNumber')||focused===$('pairCopy')){
+        queueMicrotask(()=>{if(active&&review&&!locked()&&!$('fileLink').disabled)$('fileLink').focus();});
+      }
+    }
   }
   function render(info,show,working,network){
     cfg=info;active=show;busy=working;online=network;
@@ -89,13 +118,19 @@ function buildFiles({$,lang,valid,session,report,send}){
     $('fileChoices').hidden=review;$('fileHint').hidden=review;$('fileReview').hidden=review;
     text('fileHint',say(mode+'Hint'));
     text('fileTitle',say(mode));text('fileScope',say(mode+'Scope'));
-    const note=mode==='empty'&&phase==='ready'?'emptyReady':mode==='empty'&&phase==='done'?'emptyDone':phase;
+    const seconds=remaining(), needsCode=phase==='instructions';
+    const note=needsCode?(seconds?mode+'Instructions':'checking'):mode==='empty'&&phase==='done'?'emptyDone':phase;
     text('fileStatus',smart?say('off'):!info.tool?say('noApp'):say(note));
+    text('filePrep',say(mode==='empty'?'emptyPrep':'renamePrep'));
+    text('fileLink',say(phase==='expired'||phase==='ended'?'again':'confirm'));
     $('fileReviewBox').hidden=!review;$('fileBack').hidden=locked();
     $('fileLink').hidden=locked()||smart||!info.tool;$('fileLink').disabled=smart||!info.tool||busy||!online;
     $('fileBack').disabled=$('fileReview').disabled=busy;
-    $('linkArea').hidden=phase!=='instructions';
-    $('getApp').hidden=!review||smart||!info.tool;
+    $('getApp').hidden=!review||smart||!info.tool||phase!=='ready';
+    $('linkArea').hidden=!needsCode||!seconds;
+    $('pairCopy').disabled=!online||!needsCode||!seconds;
+    if(needsCode&&!seconds)$('pairNumber').value='';
+    text('pairTimer',say('timeLeft').replace('{seconds}',String(seconds)));
     $('fileDownload').disabled=!online||busy||downloading;
     text('sha','SHA-256: '+(info.tool||''));
   }
@@ -111,14 +146,19 @@ function buildFiles({$,lang,valid,session,report,send}){
   $('fileBack').onclick=()=>{review=false;phase='ready';repaint();};
   $('fileLink').onclick=()=>{
     if(!active||locked()||!review||!cfg.tool||!['rename','empty'].includes(mode))return;
+    const requestedAt=performance.now();
     send('link',{mode,confirm:true},reply=>{
-      issued=Date.now();phase='instructions';$('pairNumber').value=reply.code;repaint();
-      $('pairNumber').focus();$('pairNumber').select();
+      if(!/^[A-F0-9]{20}$/.test(reply.code)||reply.seconds!==90){report('','failed');return;}
+      acceptedAt=performance.now();
+      // The server remains authoritative; do not show a late response as fresh.
+      deadline=requestedAt+1000*reply.seconds;
+      phase='instructions';$('pairNumber').value=reply.code;repaint();
+      if(remaining()){$('pairNumber').focus();$('pairNumber').select();}
     });
   };
   $('pairCopy').onclick=async()=>{
     const original=session();
-    if(!valid()||phase!=='instructions')return;
+    if(!valid()||!online||phase!=='instructions'||!remaining())return;
     try{await navigator.clipboard.writeText($('pairNumber').value);if(original===session())report('copied');}
     catch{if(original===session()){$('pairNumber').select();report('manual');}}
   };

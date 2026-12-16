@@ -71,24 +71,29 @@
         <section id="fileReviewBox" hidden>
           <h2 id="fileTitle" tabindex="-1"></h2>
           <p id="fileScope"></p>
+          <div id="getApp" hidden>
+            <h3 data-file="prepTitle"></h3>
+            <p id="filePrep" class="small"></p>
+            <button type="button" id="fileDownload" data-file="download"></button>
+            <details><summary data-file="details"></summary>
+              <p class="small" data-file="save"></p>
+              <p class="small" id="sha"></p>
+            </details>
+          </div>
           <p id="fileStatus" class="small" role="status"></p>
           <div class="row">
-            <button id="fileBack" class="link" data-file="back"></button>
-            <button id="fileLink" class="primary" data-file="confirm"></button>
+            <button type="button" id="fileBack" class="link" data-file="back"></button>
+            <button type="button" id="fileLink" class="primary"></button>
           </div>
           <div id="linkArea" hidden>
             <label for="pairNumber" data-file="code"></label>
-            <input id="pairNumber" readonly autocomplete="off" spellcheck="false">
-            <button class="link" id="pairCopy" data-file="copy"></button>
+            <input id="pairNumber" readonly autocomplete="off" spellcheck="false" dir="ltr">
+            <div class="row pairActions">
+              <p id="pairTimer" class="small" aria-live="off"></p>
+              <button type="button" class="link" id="pairCopy" data-file="copy"></button>
+            </div>
           </div>
         </section>
-        <div id="getApp">
-          <button id="fileDownload" data-file="download"></button>
-          <details><summary data-file="details"></summary>
-            <p class="small" data-file="save"></p>
-            <p class="small" id="sha"></p>
-          </details>
-        </div>
       </section>
       <section id="compose">
         <h1 id="taskTitle" tabindex="-1"></h1>
