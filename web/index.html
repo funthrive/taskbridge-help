@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>TaskBridge · 文字助手</title>
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
+<script defer src="/files.js"></script>
+<script defer src="/main.js"></script>
+</head>
+<body>
+<header>
+  <div class="frame bar">
+    <div class="brand"><img width="36" height="36" alt="" src="/icon.svg">TaskBridge</div>
+    <div class="tools">
+      <button id="lang" class="link">English</button>
+      <button id="end" class="danger" data-i="end" hidden>结束</button>
+    </div>
+  </div>
+</header>
+<main class="frame">
+  <section class="card entry" id="entry">
+    <svg class="landscape" viewBox="0 0 750 190" aria-hidden="true" preserveAspectRatio="xMidYMax slice">
+      <defs>
+        <linearGradient id="sky" x2="0" y2="1"><stop stop-color="#c8e3ea"/><stop offset="1" stop-color="#fff5de"/></linearGradient>
+        <linearGradient id="river" x2="1" y2="0"><stop stop-color="#84b8c8"/><stop offset=".56" stop-color="#f9e3b9"/><stop offset="1" stop-color="#9bbac3"/></linearGradient>
+      </defs>
+      <rect width="750" height="190" fill="url(#sky)"/>
+      <circle cx="444" cy="74" r="38" fill="#ffbc77"/>
+      <path d="M0 90 95 62 202 103 275 108 358 134 468 111 580 86 709 50 750 68V157H0" fill="#aac9ce"/>
+      <path d="M0 96 Q70 75 163 121T374 145Q452 100 538 117T750 81V157H0" fill="#7aa4b6"/>
+      <path d="M0 140H750V190H0Z" fill="url(#river)"/>
+      <g fill="none" stroke-linecap="round">
+        <path d="M0 121H750M249 34V146M515 34V146" stroke="#173c54" stroke-width="7"/>
+        <path d="M0 116Q177 117 249 38Q382 178 515 38Q573 116 750 116" stroke="#173c54" stroke-width="3.5"/>
+        <path d="M293 77V119M337 100V119M381 108V119M426 100V119M470 77V119M205 72V119M162 93V119M559 78V119M602 98V119" stroke="#173c54" stroke-width="2"/>
+        <path d="M399 150H473M431 160H493M380 171H454M259 155H319M122 164H208" stroke="#fff7e5" stroke-width="3"/>
+        <path d="M337 40q7-1 12 5 4-6 11-7M377 27q5-2 9 3 3-5 8-5" stroke="#3f697e" stroke-width="2"/>
+      </g>
+      <path d="M0 113Q67 149 173 150L0 176M750 98Q641 155 582 151L750 176" fill="#325d72"/>
+    </svg>
+    <div class="inside">
+      <h1 id="welcome" tabindex="-1">文字助手</h1>
+      <p id="intro" class="sub"></p>
+      <form id="openForm" autocomplete="off">
+        <label id="accessWrap" hidden><span data-i="code">访问码</span>
+          <input id="invite" type="password" spellcheck="false" maxlength="160" autocomplete="off">
+        </label>
+        <button type="submit" id="start" class="primary" disabled>连接中…</button>
+      </form>
+      <p id="mode" class="small"></p>
+    </div>
+  </section>
+  <section id="room" hidden>
+    <div class="meta">
+      <span id="live" role="status"></span>
+      <button id="cancel" class="link" data-i="reset">清除任务</button>
+    </div>
+    <section class="card inside">
+      <div id="category" class="tabs">
+        <button id="textTab" type="button" data-i="textTab"></button>
+        <button id="fileTab" type="button" data-i="fileTab"></button>
+      </div>
+      <nav id="steps" aria-label="进度"><span data-i="first"></span><span data-i="second"></span><span data-i="third"></span></nav>
+      <section id="files" hidden>
+        <h1 data-file="title" tabindex="-1"></h1>
+        <div id="fileChoices" class="choices" role="group"></div>
+        <p id="fileHint" class="sub"></p>
+        <p id="fileBoundary" class="small" data-file="boundary"></p>
+        <button id="fileReview" class="primary" data-file="review"></button>
+        <section id="fileReviewBox" hidden>
+          <h2 id="fileTitle" tabindex="-1"></h2>
+          <p id="fileScope"></p>
+          <p id="fileStatus" class="small" role="status"></p>
+          <div class="row">
+            <button id="fileBack" class="link" data-file="back"></button>
+            <button id="fileLink" class="primary" data-file="confirm"></button>
+          </div>
+          <div id="linkArea" hidden>
+            <label for="pairNumber" data-file="code"></label>
+            <input id="pairNumber" readonly autocomplete="off" spellcheck="false">
+            <button class="link" id="pairCopy" data-file="copy"></button>
+          </div>
+        </section>
+        <div id="getApp">
+          <button id="fileDownload" data-file="download"></button>
+          <details><summary data-file="details"></summary>
+            <p class="small" data-file="save"></p>
+            <p class="small" id="sha"></p>
+          </details>
+        </div>
+      </section>
+      <section id="compose">
+        <h1 id="taskTitle" tabindex="-1"></h1>
+        <section id="discussion" hidden>
+          <div id="chat" role="log" aria-live="polite"></div>
+          <label for="ask" data-i="ask"></label>
+          <textarea id="ask" rows="2" maxlength="1200" spellcheck="false" autocomplete="off" dir="auto"></textarea>
+          <div class="row">
+            <p class="small" id="recipient"></p>
+            <button id="talk" data-i="talk"></button>
+          </div>
+          <button id="use" class="link" data-i="use" hidden></button>
+        </section>
+        <p class="sub" id="aiOff"></p>
+        <div class="choices" id="choices" role="group"></div>
+        <label id="goalBox" hidden><span data-i="goal"></span>
+          <textarea id="goal" rows="2" maxlength="1200" spellcheck="false" autocomplete="off" dir="auto"></textarea>
+        </label>
+        <label for="source" class="row"><span data-i="source"></span><small id="count"></small></label>
+        <textarea id="source" rows="6" maxlength="8000" spellcheck="false" autocomplete="off" dir="auto"></textarea>
+        <div class="row">
+          <p class="small" id="hint"></p>
+          <button class="primary" id="preview" data-i="review"></button>
+        </div>
+      </section>
+      <section id="review" hidden>
+        <h1 data-i="reviewTitle" tabindex="-1"></h1>
+        <p class="lead" id="scope"></p>
+        <p class="small" id="provider"></p>
+        <p class="small" id="reviewGoal" dir="auto"></p>
+        <div class="paper" tabindex="0" id="original" dir="auto"></div>
+        <div class="row">
+          <button id="back" class="link" data-i="back"></button>
+          <button class="primary" id="confirm" data-i="confirm"></button>
+        </div>
+      </section>
+      <section id="working" hidden>
+        <h1 tabindex="-1" data-i="working"></h1>
+        <div class="track"></div>
+        <p class="sub" data-i="workingNote"></p>
+      </section>
+      <section id="result" hidden>
+        <h1 tabindex="-1" data-i="ready"></h1>
+        <p class="small" data-i="saveHint"></p>
+        <div class="paper" tabindex="0" id="output" dir="auto"></div>
+        <div class="row">
+          <button id="copy" data-i="copy"></button>
+          <button class="primary" id="download" data-i="download"></button>
+        </div>
+        <button class="link" id="fresh" data-i="next"></button>
+      </section>
+    </section>
+  </section>
+  <p id="notice" role="status" hidden></p>
+  <p id="error" role="alert" hidden></p>
+  <footer data-i="privacy"></footer>
+</main>
+</body>
+</html>

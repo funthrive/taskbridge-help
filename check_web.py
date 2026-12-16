@@ -1,0 +1,317 @@
+"""Isolated browser, synthetic text only. Remote calls and clipboard are never used."""
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+from tempfile import TemporaryDirectory
+import os
+import hashlib
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+from playwright.sync_api import sync_playwright, expect
+
+from assist import Desk
+from test_help import FakeModel, SampleGate, service
+
+
+def snap(page, label):
+    target=os.environ.get('RB_HELP_EVIDENCE')
+    if target:
+        Path(target).mkdir(parents=True,exist_ok=True)
+        offset=page.evaluate('scrollY')
+        page.evaluate('scrollTo(0,0)')
+        page.screenshot(path=Path(target)/(label+'.png'),full_page=True)
+        page.evaluate('(y)=>scrollTo(0,y)',offset)
+
+
+def bounds(page):
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    if page.is_visible('#end'):
+        end=page.locator('#end').bounding_box()
+        assert end and -1<=end['y']<90 and end['x']>=0
+        assert end['x']+end['width']<=page.viewport_size['width']+1
+
+
+@contextmanager
+def visit(browser,desk,locale='zh-CN',width=390,package=None):
+    with service(desk,package=package) as server:
+        errors=[]
+        def only_ours(route):
+            u=urlsplit(route.request.url)
+            if u.scheme!='http' or u.netloc!=server.authority:
+                errors.append('unexpected origin')
+                route.abort()
+            else:
+                route.continue_()
+        context=browser.new_context(locale=locale,viewport={'width':width,'height':810},
+            accept_downloads=True,service_workers='block',reduced_motion='reduce')
+        context.route('**/*',only_ours)
+        context.add_init_script("""Object.defineProperty(navigator,'clipboard',{value:{
+            writeText:async text=>{window.testClipboard=text;}
+        }});""")
+        page=context.new_page()
+        page.set_default_timeout(6000)
+        page.on('pageerror',lambda exc:errors.append(type(exc).__name__))
+        try:
+            page.goto(server.origin+'/')
+            expect(page.locator('#start')).to_be_enabled()
+            yield page
+            assert not errors,errors
+            assert page.evaluate('localStorage.length===0 && sessionStorage.length===0')
+        finally:
+            context.close()
+
+
+def native_pair(page,kind,drop,binary):
+    root=binary.parent
+    origin=page.url.rstrip('/')
+    assert origin.startswith('http://127.0.0.1:')
+    with TemporaryDirectory(prefix='sandbox-live-',dir=root) as fixture:
+        folder=Path(fixture).resolve()
+        assert folder.parent==root and folder.name.startswith('sandbox-live-')
+        (folder/'fixtures.only').write_text('synthetic')
+        (folder/'unrelated.txt').write_text('mine')
+        data=folder/'data'
+        data.mkdir()
+        for name in ['topic-A','topic-B','topic-C']:
+            if kind=='empty':
+                (data/name).mkdir()
+            else:
+                (data/(name+'.txt')).write_text(name+'.txt')
+        env={'RB_TEST_ORIGIN':origin,'RB_TEST_ROOT':str(folder),'RB_TEST_MODE':kind,
+             'RB_TEST_DROP':'yes' if drop else 'no'}
+        for k in ('SystemRoot','WINDIR','LOCALAPPDATA','USERPROFILE','TEMP','TMP'):
+            if k in os.environ:
+                env[k]=os.environ[k]
+        # Only execute our locally compiled test driver. The browser download is
+        # never launched. Pass pairing text over stdin, not argv, files, or logs.
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            proc=subprocess.Popen([str(binary)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL,env=env,text=True,
+                                  creationflags=subprocess.CREATE_NO_WINDOW)
+            try:
+                proc.stdin.write(page.input_value('#pairNumber')+'\n');proc.stdin.flush()
+                line=worker.submit(proc.stdout.readline).result(timeout=8).strip()
+                assert line==('SCANNED' if kind=='empty' else 'FIRST'),line
+                expect(page.locator('#fileStatus')).to_contain_text('本机工具已连接')
+                expect(page.locator('#pairNumber')).to_have_value('')
+                assert len(list(data.iterdir()))==3
+                if drop=='withdraw':
+                    page.click('#cancel')
+                    expect(page.locator('#notice')).to_contain_text('已清除')
+                elif drop=='offline':
+                    page.context.set_offline(True)
+                    expect(page.locator('#entry')).to_be_visible(timeout=10000)
+                proc.stdin.write('continue\n');proc.stdin.flush()
+                line=worker.submit(proc.stdout.readline).result(timeout=8).strip()
+                assert line==('READONLY' if kind=='empty' else 'RECOVERED' if drop else 'DONE'),line
+                assert proc.wait(timeout=5)==0
+                assert (folder/'unrelated.txt').read_text()=='mine'
+                if kind=='rename':
+                    assert sorted(p.name for p in data.iterdir())==['topic-A.txt','topic-B.txt','topic-C.txt']
+                else:
+                    assert all((data/n).is_dir() for n in ['topic-A','topic-B','topic-C'])
+                    assert not list(data.glob('TaskBridge-*'))
+                names={'data','fixtures.only','unrelated.txt'}
+                if kind=='rename':
+                    assert len(list((folder/'receipts').glob('*.restored')))==1
+                    names.add('receipts')
+                assert {p.name for p in folder.iterdir()}==names
+            finally:
+                if proc.poll() is None:
+                    proc.kill();proc.wait(timeout=4)
+                proc.stdin.close();proc.stdout.close()
+                if drop=='offline':
+                    page.context.set_offline(False)
+
+
+def file_checks(browser):
+    with visit(browser,Desk()) as page:
+        page.click('#start');page.click('#fileTab');page.click('#fileReview')
+        expect(page.locator('#fileLink')).to_be_disabled()
+        expect(page.locator('#fileStatus')).to_contain_text('尚未')
+        page.click('#end')
+    path=os.getenv('RB_HELP_TEST_PACKAGE')
+    binary=Path(path).resolve() if path else None
+    payload=binary.read_bytes() if binary else b'synthetic test bytes'
+    gate=SampleGate()
+    with visit(browser,Desk(gate=gate),package=payload) as page:
+        page.click('#start');page.click('#fileTab')
+        expect(page.locator('#fileChoices button')).to_have_count(5)
+        for lang in ('zh-CN','en'):
+            for width in (320,390,768,1366):
+                page.set_viewport_size({'width':width,'height':825})
+                bounds(page)
+                if width==390 and lang=='zh-CN':
+                    snap(page,'06-file-modes')
+            page.click('#lang')
+        page.set_viewport_size({'width':390,'height':825})
+        for mode in ['content','names','translate']:
+            page.click('#fileChoices [data-mode='+mode+']')
+            page.click('#fileReview')
+            expect(page.locator('#fileLink')).to_be_disabled()
+            expect(page.locator('#fileDownload')).to_be_hidden()
+            expect(page.locator('#fileStatus')).to_contain_text('未接入')
+            page.click('#fileBack')
+        assert not gate.calls
+        page.click('#fileChoices [data-mode=empty]');page.click('#fileReview')
+        expect(page.locator('#fileScope')).to_contain_text('只读')
+        expect(page.locator('#fileLink')).to_be_enabled()
+        page.click('#getApp summary')
+        expect(page.locator('#sha')).to_contain_text(hashlib.sha256(payload).hexdigest())
+        bounds(page)
+        if binary:
+            snap(page,'07-local-recovery')
+        with page.expect_download() as downloaded:
+            page.click('#fileDownload')
+        assert downloaded.value.suggested_filename=='TaskBridge-Local.exe'
+        assert downloaded.value.path().read_bytes()==payload
+        gate.answer=False
+        page.click('#fileLink')
+        expect(page.locator('#error')).to_contain_text('没有扣款')
+        expect(page.locator('#pairNumber')).to_have_value('')
+        page.click('#cancel')
+        expect(page.locator('#taskTitle')).to_be_visible()
+        page.click('#end')
+    if not binary:
+        print('Native pairing skipped: RB_HELP_TEST_PACKAGE not set')
+        return
+    for kind,drop in [('rename','withdraw'),('rename','offline'),('empty','offline'),('rename',''),('empty','')]:
+        ttl=7 if drop=='offline' else 18
+        desk=Desk(lease=ttl)
+        with visit(browser,desk,package=payload) as page:
+            page.click('#start');page.click('#fileTab')
+            page.click('#fileChoices [data-mode='+kind+']')
+            page.click('#fileReview');page.click('#fileLink')
+            expect(page.locator('#pairNumber')).to_be_visible()
+            expect(page.locator('#textTab')).to_be_disabled()
+            native_pair(page,kind,drop,binary.with_name('LeaseChecks.exe'))
+            if not drop:
+                expect(page.locator('#fileStatus')).to_contain_text('已结束')
+            if drop!='offline':
+                page.click('#end')
+                expect(page.locator('#notice')).to_contain_text('已结束')
+            assert not desk.rooms
+        print('PASS browser + .NET lease:',kind,drop or 'normal','+ verified recovery' if kind=='rename' else '+ no writes')
+
+
+def main():
+    with sync_playwright() as p:
+        browser=p.chromium.launch(headless=True)
+        try:
+            desk=Desk(access='synthetic-local-access-2026')
+            with visit(browser,desk) as page:
+                expect(page.locator('#mode')).to_contain_text('尚未配置')
+                bounds(page)
+                snap(page,'01-entry')
+                page.fill('#invite','incorrect')
+                page.click('#start')
+                expect(page.locator('#error')).to_contain_text('访问码')
+                page.fill('#invite','synthetic-local-access-2026')
+                page.click('#start')
+                expect(page.locator('#taskTitle')).to_be_visible()
+                expect(page.locator('#talk')).to_be_hidden()
+                expect(page.locator('[data-mode=summary]')).to_have_count(0)
+                original='确认会议时间\n预订教室\n\n 打印讨论材料'
+                result='☐ 确认会议时间\n☐ 预订教室\n☐ 打印讨论材料'
+                page.fill('#source',original)
+                for width in [320,390,768,1366]:
+                    page.set_viewport_size({'width':width,'height':800});bounds(page)
+                snap(page,'02-desktop')
+                page.set_viewport_size({'width':390,'height':800})
+                page.click('#preview')
+                expect(page.locator('#scope')).to_contain_text('本次免费')
+                expect(page.locator('#provider')).to_contain_text('不发给 AI')
+                page.click('#lang')
+                expect(page.locator('#confirm')).to_have_text('Confirm and process')
+                bounds(page)
+                page.click('#lang')
+                page.click('#back')
+                expect(page.locator('#source')).to_have_value(original)
+                page.click('#preview')
+                bounds(page);snap(page,'03-confirm')
+                page.click('#confirm')
+                expect(page.locator('#output')).to_have_text(result)
+                bounds(page);snap(page,'04-result')
+                page.click('#copy')
+                assert page.evaluate('window.testClipboard')==result
+                with TemporaryDirectory() as d:
+                    with page.expect_download() as info:
+                        page.click('#download')
+                    save=Path(d)/'result.txt'
+                    info.value.save_as(save)
+                    assert save.read_text(encoding='utf-8-sig')==result
+                    page.click('#fresh')
+                    expect(page.locator('#source')).to_have_value('')
+                    expect(page.locator('#output')).to_be_empty()
+                    page.click('[data-mode=paragraphs]')
+                    page.fill('#source','a <not-html>\n    b  ')
+                    page.click('#preview');page.click('#confirm')
+                    expect(page.locator('#output')).to_have_text('a <not-html>\n\nb')
+                    assert not page.locator('not-html').count()
+                    page.click('#end')
+                    expect(page.locator('#notice')).to_contain_text('已结束')
+                    assert not desk.rooms and save.read_text(encoding='utf-8-sig')==result
+
+            model=FakeModel('Use short sentences.')
+            gate=SampleGate()
+            with visit(browser,Desk(model=model,gate=gate),'en-US',320) as page:
+                page.click('#start')
+                page.fill('#source','Source for test only')
+                page.fill('#ask','How should I explain this to a beginner?')
+                page.click('#talk')
+                expect(page.locator('#use')).to_be_visible()
+                assert len(model.sent)==1 and 'Source for test only' not in repr(model.sent)
+                page.click('#use')
+                expect(page.locator('#goal')).to_have_value('Use short sentences.')
+                bounds(page)
+                page.click('#lang')
+                page.set_viewport_size({'width':390,'height':830})
+                snap(page,'05-chat-test-double')
+                page.click('#preview')
+                expect(page.locator('#provider')).to_contain_text('fixture.invalid')
+                assert not gate.calls and len(model.sent)==1
+                model.output='Synthetic model output only'
+                page.click('#confirm')
+                expect(page.locator('#output')).to_have_text(model.output)
+                assert len(model.sent)==2 and len(gate.calls)==1
+                page.click('#fresh')
+                page.click('[data-mode=summary]')
+                page.fill('#source','Second task')
+                gate.answer=False
+                page.click('#preview');page.click('#confirm')
+                expect(page.locator('#error')).to_contain_text('没有扣款')
+                assert len(model.sent)==2 and len(gate.calls)==2
+                gate.answer=True
+                model.go.clear();model.enter.clear()
+                page.click('#preview');page.click('#confirm')
+                assert model.enter.wait(3)
+                page.click('#cancel')
+                expect(page.locator('#notice')).to_contain_text('已清除')
+                model.go.set()
+                expect(page.locator('#output')).to_be_empty()
+                expect(page.locator('#chat')).to_be_empty()
+                page.click('#end')
+
+            offline=Desk(lease=5)
+            with visit(browser,offline) as page:
+                page.click('#start')
+                page.fill('#source','Sensitive synthetic draft')
+                page.click('#preview')
+                expect(page.locator('#original')).to_contain_text('synthetic')
+                page.context.set_offline(True)
+                expect(page.locator('#live')).to_contain_text('中断')
+                expect(page.locator('#confirm')).to_be_disabled()
+                expect(page.locator('#entry')).to_be_visible(timeout=9500)
+                expect(page.locator('#original')).to_be_empty()
+                expect(page.locator('#source')).to_have_value('')
+                assert not offline.rooms
+                page.context.set_offline(False)
+                expect(page.locator('#room')).to_be_hidden()
+            file_checks(browser)
+            print('PASS',browser.version,'mobile/desktop 320,390,768,1366; auth, no-AI, confirmed formatting, TXT, simulated model + billing, withdrawal, offline lease; no external requests')
+        finally:
+            browser.close()
+
+
+if __name__=='__main__':
+    main()

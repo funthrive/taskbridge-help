@@ -1,0 +1,33 @@
+# Example system unit. Not active until installed by the host administrator.
+[Unit]
+Description=TaskBridge Help (dedicated private web app)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/taskbridge-help/current
+EnvironmentFile=/etc/taskbridge-help/approved.env
+ExecStart=/usr/bin/python3 -B -s /opt/taskbridge-help/current/serve.py --public-host support.example.com --port 18946
+Restart=on-failure
+RestartSec=4s
+UMask=0077
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LimitCORE=0
+MemoryMax=256M
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target
