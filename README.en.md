@@ -13,7 +13,7 @@
 
 ### Use it
 
-1. Open the website with the operator's access code. Choose a text or file task. Text tasks work on phones too.
+1. Open the website with the operator's access code. Choose a text or file task. Text tasks work on phones too. A standalone owner-only site can offer [passkey sign-in](docs/OWNER.md) instead of entering a code.
 2. Review the scope. Download and open the operator's Windows x64 app first, or reuse the copy already open. Use a trusted source and follow Windows security prompts. The SHA-256 confirms the file matches the site’s release; it does not verify a code signature. This repository does not ship an instance-specific binary.
 3. **Get the PC ready before requesting the code.** In the app, choose Bulk rename (批量改文件名) or Scan empty folders (read-only) / 扫描空目录（只读）, use Choose folder (选择文件夹), and set the prefix for renaming. Leave the app and this page open. Select **PC ready? Get code** on the site.
 4. The code is single-use and expires **90 seconds after issuance**. Paste it into Pairing code (连接码), then immediately select Preview (生成预览) or Scan (扫描空目录). Pasting alone does not connect. If the code expires, request a new one on the same page; keep the same app and folder. The app follows the Windows display language (Chinese or English, with English for other languages). Use the upper-right language button to switch without resetting your folder or connection. The system folder picker follows the Windows display language.
@@ -23,14 +23,14 @@ Disconnecting does not delete the downloaded EXE, TXT files you saved, or receip
 
 ### Run and deploy
 
-Requires Python 3.11+; no server runtime dependencies.
+The default mode requires Python 3.11+ and has no extra runtime dependencies.
 
 ```sh
 python -B serve.py --port 0
 python -B -m unittest test_help
 ```
 
-Open the loopback link printed in the terminal. Text tasks work immediately. Build the optional Windows client for your own verified HTTPS hostname. See the [deployment guide](docs/DEPLOY.md) or [中文部署指南](docs/DEPLOY.zh.md).
+Open the loopback link printed in the terminal. Text tasks work immediately. Build the optional Windows client for your own verified HTTPS hostname. See the [deployment guide](docs/DEPLOY.md) or [中文部署指南](docs/DEPLOY.zh.md). Optional passkey mode adds a dependency and supports the browser-based text entry only.
 
 ### Verify it
 
