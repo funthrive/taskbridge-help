@@ -91,6 +91,7 @@ namespace BridgeFiles {
         }
       } catch {Dispose();throw;}
     }
+    public bool Includes(string id){return locks.Any(f=>String.Equals(f.Id,id,StringComparison.Ordinal));}
     public void Dispose(){foreach(var f in locks)f.Dispose();locks.Clear();}
   }
 
@@ -250,6 +251,7 @@ namespace BridgeFiles {
     }
     public void Apply(Journal journal,Func<bool> online,Action<int> changed){
       Validate();
+      using(var transaction=journal.Mutation())
       using(var root=new Guard(Root)){
         if(root.Last!=RootId||!online())throw new Stop("连接失效或目录已变化。","The connection expired or the folder changed.");
         foreach(var row in Rows){
@@ -291,16 +293,20 @@ namespace BridgeFiles {
       return result;
     }
     public int Undo(Journal journal,List<Item> visible=null,Func<bool> keepGoing=null){
+      Validate();
       int count=0;
-      using(var root=new Guard(Root)){
-        if(root.Last!=RootId)throw new Stop("原目录已更换。","The original folder was replaced.");
-        var rows=Restorable();
-        if(visible!=null&&!visible.SequenceEqual(rows))throw new Stop("恢复范围已变化，请重新核对。","The recovery scope changed. Review the new preview.");
-        foreach(var row in rows){
-          Move(row,true,keepGoing??(()=>true));count++;
+      using(var transaction=journal.Mutation()){
+        using(var root=new Guard(Root)){
+          if(root.Last!=RootId)throw new Stop("原目录已更换。","The original folder was replaced.");
+          var rows=Restorable();
+          if(visible!=null&&!visible.SequenceEqual(rows))throw new Stop("恢复范围已变化，请重新核对。","The recovery scope changed. Review the new preview.");
+          foreach(var row in rows){
+            Move(row,true,keepGoing??(()=>true));count++;
+          }
         }
+        journal.CloseReceipt(this);
       }
-      journal.CloseReceipt(this);return count;
+      return count;
     }
   }
 }

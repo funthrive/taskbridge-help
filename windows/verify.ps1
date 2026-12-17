@@ -29,6 +29,32 @@ try {
         if($LASTEXITCODE -ne 23){throw 'Expected the isolated test process to exit at the checkpoint'}
         & $test --recover-test
         if($LASTEXITCODE){throw 'Recovery checks failed'}
+        & $test --choice-prepare
+        if($LASTEXITCODE){throw 'Could not build the receipt-order fixture'}
+        & $test --choice-restart
+        if($LASTEXITCODE){throw 'Restarted receipt choice checks failed'}
+        & $test --alias-prepare
+        if($LASTEXITCODE){throw 'Could not build the receipt-alias fixture'}
+        $aliasRoot=[IO.Path]::GetFullPath((Join-Path $root 'history-alias'))
+        $original=Join-Path $aliasRoot 'B'
+        $moved=Join-Path $aliasRoot 'B-original'
+        $target=Join-Path $aliasRoot 'A'
+        if(!$aliasRoot.StartsWith("$root\",[StringComparison]::OrdinalIgnoreCase)-or
+           !(Test-Path -LiteralPath $original -PathType Container)-or
+           !(Test-Path -LiteralPath $target -PathType Container)-or
+           (Test-Path -LiteralPath $moved)){throw 'Alias fixture scope changed'}
+        Move-Item -LiteralPath $original -Destination $moved
+        $alias=New-Item -ItemType Junction -Path $original -Target $target
+        try{
+            & $test --alias-check
+            if($LASTEXITCODE){throw 'Receipt-alias checks failed'}
+        }finally{
+            $named=Get-Item -LiteralPath $original -Force
+            if($named.LinkType -eq 'Junction' -and $named.FullName -eq $original -and
+               ($named.Target -join '') -eq $target -and $original.StartsWith("$root\")){
+                [IO.Directory]::Delete($named.FullName,$false)
+            }
+        }
     } finally {
         # Remove just the fixture link, not its destination.
         $link=Get-Item -LiteralPath "$root\links\link" -Force

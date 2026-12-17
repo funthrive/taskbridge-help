@@ -35,6 +35,60 @@ namespace BridgeFiles {
     }
   }
 
+  sealed class ReceiptPicker : Form {
+    readonly ListView items=new ListView{View=View.Details,Dock=DockStyle.Fill,FullRowSelect=true,
+      HideSelection=false,MultiSelect=false,ShowItemToolTips=true};
+    readonly Button open=new Button(),cancelButton=new Button();
+    public string Selection {
+      get{
+        var row=items.SelectedItems.Count==1?items.SelectedItems[0].Tag as ReceiptRow:null;
+        return row!=null&&row.Available?row.Path:null;
+      }
+    }
+    public ReceiptPicker(IEnumerable<ReceiptRow> rows,bool zh){
+      Text=zh?"选择本机恢复收据":"Choose a local recovery receipt";
+      StartPosition=FormStartPosition.CenterParent;ShowInTaskbar=false;MinimizeBox=false;
+      MinimumSize=new Size(480,328);ClientSize=new Size(625,400);
+      AutoScaleMode=AutoScaleMode.Dpi;Font=SystemFonts.MessageBoxFont;
+      var box=new TableLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(15),ColumnCount=1,RowCount=3};
+      box.RowStyles.Add(new RowStyle(SizeType.Absolute,53));
+      box.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+      box.RowStyles.Add(new RowStyle(SizeType.Absolute,52));
+      var hint=new Label{AutoSize=false,Dock=DockStyle.Fill,UseMnemonic=false,
+        Text=zh?"先选收据再预览。此处不会改动文件。同一目录或有关联的批次须按顺序恢复。":
+          "Choose a receipt to preview it. No files change here. Related batches must be restored in order."};
+      items.AccessibleName=Text;items.Columns.Add(zh?"记录时间":"Recorded",152);
+      items.Columns.Add(zh?"文件夹":"Folder",290);items.Columns.Add(zh?"项目":"Items",60);
+      items.SizeChanged+=(o,e)=>items.Columns[1].Width=Math.Max(125,items.ClientSize.Width-items.Columns[0].Width-items.Columns[2].Width-25);
+      var date=CultureInfo.GetCultureInfo(zh?"zh-CN":"en-US");
+      foreach(var row in rows){
+        var name=row.Available?Path.GetFileName(row.Root):(zh?"无法核对此收据":"Receipt unavailable");
+        var li=new ListViewItem(new[]{row.Time.ToLocalTime().ToString("g",date),name,
+          row.Available?row.Count.ToString(date):"—"});
+        li.Tag=row;li.ToolTipText=row.Available?row.Root:name;
+        if(!row.Available)li.ForeColor=SystemColors.GrayText;
+        items.Items.Add(li);
+      }
+      var actions=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.RightToLeft,WrapContents=false};
+      foreach(var button in new[]{cancelButton,open}){
+        button.AutoSize=true;button.MinimumSize=new Size(110,39);button.Padding=new Padding(9,0,9,0);
+        actions.Controls.Add(button);
+      }
+      open.Text=zh?"预览恢复":"Preview recovery";open.Enabled=false;
+      open.Click+=(o,e)=>{if(Selection!=null)DialogResult=DialogResult.OK;};
+      items.SelectedIndexChanged+=(o,e)=>open.Enabled=Selection!=null;
+      cancelButton.Text=zh?"取消":"Cancel";cancelButton.DialogResult=DialogResult.Cancel;
+      // Selecting a row, Enter and Escape are never a request to restore a file.
+      CancelButton=AcceptButton=cancelButton;
+      box.Controls.Add(hint,0,0);box.Controls.Add(items,0,1);box.Controls.Add(actions,0,2);Controls.Add(box);
+      Shown+=(o,e)=>items.Focus();
+    }
+#if TESTS
+    internal ListView TestRows {get{return items;}}
+    internal Button TestPreview {get{return open;}}
+#endif
+  }
+
   sealed partial class Window : Form {
     readonly TableLayoutPanel panel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=5,RowCount=8,Padding=new Padding(18)};
     readonly Label modeTitle=NameLabel(),modeHint=NameLabel(),heading=NameLabel();
@@ -45,7 +99,8 @@ namespace BridgeFiles {
     readonly ComboBox mode=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
     readonly ListView list=new ListView{View=View.Details,FullRowSelect=true,GridLines=false,HideSelection=false,Dock=DockStyle.Fill};
     readonly Button browse=new Button(),preview=new Button(),apply=new Button(),recover=new Button(),
-      stop=new Button(),language=new Button{UseMnemonic=false};
+      receipts=new Button(),stop=new Button(),language=new Button{UseMnemonic=false};
+    readonly TableLayoutPanel recoveryActions=new TableLayoutPanel{ColumnCount=2,RowCount=1,Padding=new Padding(0)};
     readonly Timer monitor=new Timer{Interval=3000};
     readonly Func<Lease> openLease=()=>new Lease();
 #if TESTS
@@ -59,6 +114,7 @@ namespace BridgeFiles {
     string zhStatus="",enStatus="";
     Batch plan;
     List<Item> undoRows;
+    RecoveryReview undoReview;
     Lease lease;
     string selectedRoot;
 
@@ -101,10 +157,14 @@ namespace BridgeFiles {
       emptyList.Dock=DockStyle.Fill;emptyList.Padding=new Padding(12);
       results.Controls.Add(list);results.Controls.Add(emptyList);
       Place(panel,results,0,4,5);Place(panel,status,0,5,5);
-      Place(panel,recover,0,6,2);Place(panel,stop,2,6,1);Place(panel,apply,3,6,2);
+      recoveryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,57));
+      recoveryActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,43));
+      Place(recoveryActions,recover,0,0,1);Place(recoveryActions,receipts,1,0,1);
+      Place(panel,recoveryActions,0,6,2);recoveryActions.Margin=new Padding(0);
+      Place(panel,stop,2,6,1);Place(panel,apply,3,6,2);
       Place(panel,footer,0,7,5);
       apply.BackColor=Color.FromArgb(22,76,108);apply.ForeColor=Color.White;apply.FlatStyle=FlatStyle.Flat;
-      foreach(var b in new[]{language,browse,preview,recover,stop,apply})b.UseMnemonic=false;
+      foreach(var b in new[]{language,browse,preview,recover,receipts,stop,apply})b.UseMnemonic=false;
       mode.SelectedIndexChanged+=(o,e)=>{if(!localizing)ControlsState();};
       prefix.TextChanged+=(o,e)=>{if(!localizing)customPrefix=true;};
       language.Click+=(o,e)=>SetLanguage(!chinese);
@@ -117,6 +177,7 @@ namespace BridgeFiles {
       preview.Click+=async(o,e)=>await Preview();
       apply.Click+=async(o,e)=>{if(undoRows!=null)await ConfirmRestore();else await Apply();};
       recover.Click+=(o,e)=>Restore();
+      receipts.Click+=async(o,e)=>await ChooseReceipt();
       stop.Click+=(o,e)=>{stopping=true;
         Announce("已停止；不再开始新的操作。","Stopped. No new operations will start.");
         if(!busy)Disconnect();
@@ -147,6 +208,7 @@ namespace BridgeFiles {
         codeTitle.Text=code.AccessibleName=T("连接码","Pairing code");
         browse.Text=T("选择文件夹","Choose folder");
         recover.Text=T("恢复上次变更","Restore last changes");
+        receipts.Text=T("选择收据","Choose receipt");
         int active=Math.Max(0,mode.SelectedIndex);
         mode.BeginUpdate();
         try{
@@ -170,13 +232,13 @@ namespace BridgeFiles {
       selectedRoot=folder;selected.Text=folder;list.Items.Clear();
     }
     void ControlsState(){
-      mode.Enabled=code.Enabled=browse.Enabled=preview.Enabled=recover.Enabled=!busy&&plan==null;
+      mode.Enabled=code.Enabled=browse.Enabled=preview.Enabled=recover.Enabled=receipts.Enabled=!busy&&plan==null;
       bool setup=plan==null, renaming=mode.SelectedIndex==0;
       prefix.Enabled=mode.Enabled&&renaming;
       panel.SuspendLayout();
       mode.Visible=modeTitle.Visible=modeHint.Visible=setup;
       prefix.Visible=prefixTitle.Visible=setup&&renaming;
-      browse.Visible=preview.Visible=recover.Visible=setup;
+      browse.Visible=preview.Visible=recoveryActions.Visible=setup;
       panel.SetColumnSpan(selected,setup?3:5);
       panel.RowStyles[1].Height=setup?Math.Max(40,(int)Math.Ceiling(Font.GetHeight()*2.2)):0;
       panel.RowStyles[2].Height=setup?Math.Max(41,(int)Math.Ceiling(Font.GetHeight()*2.2)):0;
@@ -225,7 +287,7 @@ namespace BridgeFiles {
     }
     void Disconnect(){
       monitor.Stop();var prior=lease;lease=null;Release(prior);
-      code.Clear();plan=null;undoRows=null;list.Items.Clear();selectedRoot=null;
+      code.Clear();plan=null;undoRows=null;undoReview=null;list.Items.Clear();selectedRoot=null;
       ControlsState();if(exit&&!busy)Close();
     }
     async Task CheckConnection(){
@@ -298,26 +360,42 @@ namespace BridgeFiles {
       }catch(Exception e){Explain(e," 已处理 "+count+" 项。"," "+count+" items changed.");}
       finally{busy=false;Disconnect();}
     }
+    void ShowRestore(RecoveryReview verified){
+      undoReview=verified;undoRows=verified.Rows;stopping=false;plan=verified.Batch;mode.SelectedIndex=0;code.Clear();
+      ShowRows(plan,true);ControlsState();
+      if(undoRows.Count==0)Announce("这次未发生变更。完成核对只归档收据。","No files changed. Finishing the review only archives the receipt.");
+      else Announce("核对列表中的 "+undoRows.Count+" 个文件。只在本机按原路径恢复，不会覆盖。",
+        "Review these "+undoRows.Count+" files. Recovery uses the original local paths and never overwrites.");
+    }
     void Restore(){
       if(busy||plan!=null)return;
       try{
         if(!Directory.Exists(state)){Announce("没有本机恢复记录。","No local recovery receipts.");return;}
-        var j=Storage();string[] files=j.List();
-        if(files.Length==0){Announce("没有可恢复的记录。","No changes to recover.");return;}
-        var batch=j.Load(files[0]);undoRows=batch.Restorable();
-        stopping=false;plan=batch;mode.SelectedIndex=0;code.Clear();
-        ShowRows(batch,true);ControlsState();
-        if(undoRows.Count==0)Announce("这次未发生变更。完成核对只归档收据。","No files changed. Finishing the review only archives the receipt.");
-        else Announce("核对列表中的 "+undoRows.Count+" 个文件。只在本机按原路径恢复，不会覆盖。",
-          "Review these "+undoRows.Count+" files. Recovery uses the original local paths and never overwrites.");
+        ShowRestore(Storage().Review());
       }catch(Exception e){Explain(e);Disconnect();}
     }
+    async Task ChooseReceipt(){
+      if(busy||plan!=null)return;
+      if(!Directory.Exists(state)){Announce("没有本机恢复记录。","No local recovery receipts.");return;}
+      ReceiptRow[] rows;
+      busy=true;stopping=false;ControlsState();
+      try{rows=await Task.Run(()=>Storage().Completed());}
+      catch(Exception e){Explain(e);return;}
+      finally{busy=false;ControlsState();if(stopping||exit)Disconnect();}
+      if(stopping||exit)return;
+      if(rows.Length==0){Announce("没有可恢复的记录。","No changes to recover.");return;}
+      using(var chooser=new ReceiptPicker(rows,chinese)){
+        if(chooser.ShowDialog(this)!=DialogResult.OK||chooser.Selection==null)return;
+        try{ShowRestore(Storage().Review(chooser.Selection,true));}
+        catch(Exception e){Explain(e);Disconnect();}
+      }
+    }
     async Task ConfirmRestore(){
-      if(busy||plan==null||undoRows==null)return;
-      busy=true;stopping=false;ControlsState();var rows=undoRows;var batch=plan;
+      if(busy||plan==null||undoRows==null||undoReview==null)return;
+      busy=true;stopping=false;ControlsState();var reviewed=undoReview;
       Announce("正在核对原文件…","Checking the original files…");
       try{
-        int n=await Task.Run(()=>batch.Undo(Storage(),rows,()=>!stopping));
+        int n=await Task.Run(()=>Storage().Restore(reviewed,()=>!stopping));
         if(n==0)Announce("收据已核销，没有更改文件。","Receipt archived. No files changed.");
         else Announce("已恢复 "+n+" 项。","Recovered "+n+" items.");
       }catch(Exception e){Explain(e);}

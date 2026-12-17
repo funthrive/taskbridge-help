@@ -8,7 +8,7 @@ namespace BridgeFiles {
     static string root;
     static int steps;
     static string Folder(string rel){
-      string p=Path.Combine(root,rel);Directory.CreateDirectory(p);return p;
+      string p=Path.GetFullPath(Path.Combine(root,rel));Directory.CreateDirectory(p);return p;
     }
     static void Require(bool ok,string test){if(!ok)throw new Exception("Failed: "+test);steps++;}
     static void Refused(Action f,string test){try{f();}catch(Stop){steps++;return;}throw new Exception("Did not stop: "+test);}
@@ -18,9 +18,165 @@ namespace BridgeFiles {
       using(var file=new StreamWriter(new FileStream(path,FileMode.CreateNew)))file.Write(text);
       return path;
     }
+    static Batch Renamed(Journal j,string folder,string prefix){
+      var batch=Batch.Preview(folder,false,prefix);
+      batch.Apply(j,()=>true,i=>{});
+      System.Threading.Thread.Sleep(30);
+      return batch;
+    }
+    static string Receipt(Journal j,Batch b){return j.FileName(b,".rbr");}
+    static string Hash(string path){using(var hash=SHA256.Create())return Convert.ToBase64String(hash.ComputeHash(File.ReadAllBytes(path)));}
+    static void RefusedWith(Action f,string fragment,string label){
+      try{f();}catch(Stop e){Require(e.English.Contains(fragment),label+" wording");return;}
+      throw new Exception("Did not stop: "+label);
+    }
+    static void ChoicePrepare(){
+      var j=Store("history-restart");
+      foreach(string name in new[]{"A","B"}){
+        var f=Folder("history-restart/"+name);
+        Put(f,"one.txt",name+"-one");Put(f,"two.txt",name+"-two");Renamed(j,f,"Local");
+      }
+      Put(Path.Combine(root,"history-restart","B"),"one.txt","created after rename");
+      Console.WriteLine("PREPARED separate completed A/B receipts with B conflict");
+    }
+    static void ChoiceRestart(){
+      var j=Store("history-restart");
+      var paths=j.List();var choices=j.Completed();
+      Require(paths.Length==2&&choices.Length==2&&choices[0].Root.EndsWith("\\B")&&choices[1].Root.EndsWith("\\A"),
+        "quick restore still sorts newest B before A after separate process startup");
+      var first=j.Load(paths[0]);var other=j.Load(paths[1]);string oldA=Hash(paths[1]),oldB=Hash(paths[0]);
+      RefusedWith(()=>j.Review(),"Something else is at the original path","B refuses original-name conflict");
+      var staged=j.Review(paths[1],true);
+      Require(staged.Rows.Count==2&&staged.Chosen&&staged.Batch.Code==other.Code&&
+        Hash(paths[1])==oldA&&Hash(paths[0])==oldB&&File.Exists(other.Absolute(staged.Rows[0].Target)),
+        "A history preview is read-only and selected by receipt identity");
+      int attempts=0;
+      Refused(()=>j.Restore(staged,()=>++attempts<2),"interrupted selected restore");
+      Require(j.List().Length==2&&Hash(paths[0])==oldB&&Hash(paths[1])==oldA,"interruption preserves both receipt bytes");
+      Refused(()=>j.Restore(staged,()=>true),"changed scope must review again");
+      var next=j.Review(paths[1],true);
+      Require(next.Rows.Count==1&&j.Restore(next,()=>true)==1&&File.ReadAllText(other.Absolute("one.txt"))=="A-one"&&
+        File.ReadAllText(other.Absolute("two.txt"))=="A-two","retry restores only the remainder of independent A");
+      Require(Hash(paths[0])==oldB&&j.List().Single()==paths[0]&&
+        File.ReadAllText(first.Absolute("one.txt"))=="created after rename"&&
+        File.ReadAllText(first.Absolute("Local-001.txt"))=="B-one","B conflict and original bytes remain untouched");
+      File.Move(first.Absolute("one.txt"),first.Absolute("blocked-copy.txt"));
+      Require(j.Restore(j.Review(),()=>true)==2&&File.ReadAllText(first.Absolute("one.txt"))=="B-one"&&
+        File.ReadAllText(first.Absolute("blocked-copy.txt"))=="created after rename","B can retry after removing collision without overwrite");
+      Console.WriteLine("PASS restart and independent selection: "+steps+" checks");
+    }
+    static void AliasPrepare(){
+      var j=Store("history-alias");
+      foreach(string name in new[]{"A","B"}){
+        var f=Folder("history-alias/"+name);
+        Put(f,"one.txt",name+"-fixture");Renamed(j,f,"Local");
+      }
+    }
+    static void AliasCheck(){
+      var j=Store("history-alias");
+      var paths=j.List();
+      Require(paths.Length==2&&j.Load(paths[1]).Root.EndsWith("\\A"),"selected path is the original regular A");
+      Require(j.Completed().Count(r=>!r.Available)==1,"unverifiable junction receipt remains visible but unavailable");
+      RefusedWith(()=>j.Review(paths[1],true),"newer receipt","reject overlap through a reparse alias");
+      var A=Path.Combine(root,"history-alias","A");
+      var B=Path.Combine(root,"history-alias","B-original");
+      Require(File.ReadAllText(Path.Combine(A,"Local-001.txt"))=="A-fixture"&&
+        File.ReadAllText(Path.Combine(B,"Local-001.txt"))=="B-fixture","alias check touched neither directory");
+      Console.WriteLine("PASS replaced root / junction: "+steps+" checks");
+    }
+    static void HistoryPolicy(){
+      {
+        var j=Store("history-busy");var f=Folder("history-busy");var input=Put(f,"one.txt","Keep original");
+        var batch=Batch.Preview(f,false,"First");
+        Exception error=null;
+        using(var hold=j.Mutation()){
+          var other=new System.Threading.Thread(()=>{
+            try{batch.Apply(new Journal(j.Folder),()=>true,n=>{});}
+            catch(Exception failure){error=failure;}
+          });
+          other.IsBackground=true;
+          other.Start();Require(other.Join(8000),"second local operation did not hang");
+        }
+        Require(error is Stop&&((Stop)error).English.Contains("Another window")&&
+          File.ReadAllText(input)=="Keep original"&&j.List().Length==0,"same-store concurrent writer stopped before writes");
+      }
+      {
+        var j=Store("history-same");var f=Folder("history-same");Put(f,"one.txt","same");
+        var old=Renamed(j,f,"First");var newer=Renamed(j,f,"Second");
+        RefusedWith(()=>j.Review(Receipt(j,old),true),"newer receipt","same folder refuses out-of-order");
+        var tied=DateTime.UtcNow.AddMinutes(-1);
+        File.SetLastWriteTimeUtc(Receipt(j,old),tied);File.SetLastWriteTimeUtc(Receipt(j,newer),tied);
+        RefusedWith(()=>j.Review(Receipt(j,old),true),"newer receipt","same folder at indistinguishable time is conservative");
+        File.SetLastWriteTimeUtc(Receipt(j,newer),DateTime.UtcNow);
+        Require(j.Restore(j.Review(),()=>true)==1&&j.Restore(j.Review(Receipt(j,old),true),()=>true)==1&&
+          File.ReadAllText(Path.Combine(f,"one.txt"))=="same","dependent changes can be restored newest first");
+      }
+      {
+        var j=Store("history-parent");var f=Folder("history-parent");var c=Folder("history-parent/child");
+        Put(f,"one.txt","parent");Put(c,"one.txt","child");
+        var old=Renamed(j,f,"First");Renamed(j,c,"Second");
+        RefusedWith(()=>j.Review(Receipt(j,old),true),"newer receipt","parent/child dependency");
+        Require(j.List().Length==2,"no automatic skip or archive");
+      }
+      {
+        var j=Store("history-moved");var a=Folder("history-moved/A");var b=Folder("history-moved/B");
+        Put(a,"one.txt","same physical file");
+        var older=Renamed(j,a,"First");
+        File.Move(older.Absolute("First-001.txt"),Path.Combine(b,"relocated.txt"));
+        Renamed(j,b,"Second");
+        RefusedWith(()=>j.Review(Receipt(j,older),true),"newer receipt","disjoint directories still depend on a shared NTFS file");
+        Require(j.List().Length==2&&File.ReadAllText(Path.Combine(b,"Second-001.txt"))=="same physical file",
+          "dependency with moved object is unchanged");
+      }
+      {
+        var j=Store("history-corrupt");var a=Folder("history-corrupt/A");var b=Folder("history-corrupt/B");
+        Put(a,"one.txt","A");Put(b,"one.txt","B");
+        var first=Renamed(j,a,"First");var later=Renamed(j,b,"Second");
+        File.WriteAllText(Receipt(j,later),"synthetic corrupt receipt");
+        Require(j.Completed().Count(r=>!r.Available)==1,"unreadable receipt listed but not selectable");
+        RefusedWith(()=>j.Review(Receipt(j,first),true),"newer receipt","unknown newer receipt fails closed without skip");
+        Require(j.List().Length==2&&File.ReadAllText(Receipt(j,later))=="synthetic corrupt receipt","failed receipt remains untouched");
+      }
+      {
+        var j=Store("history-pending");var a=Folder("history-pending/A");var b=Folder("history-pending/B");
+        Put(a,"one.txt","A");Put(b,"one.txt","B1");Put(b,"two.txt","B2");
+        var finished=Renamed(j,a,"First");
+        var review=j.Review(Receipt(j,finished),true);
+        var pending=Batch.Preview(b,false,"Second");int moved=0;
+        Refused(()=>pending.Apply(j,()=>moved==0,i=>moved=i),"genuine simulated disconnection after first change");
+        Require(j.List().First().EndsWith(".pending"),"pending receipt first");
+        RefusedWith(()=>j.Completed(),"unfinished task","chooser cannot bypass pending");
+        RefusedWith(()=>j.Restore(review,()=>true),"unfinished task","confirmation rechecks new pending");
+        var c=Folder("history-pending/C");Put(c,"one.txt","C");
+        RefusedWith(()=>Batch.Preview(c,false,"Third").Apply(j,()=>true,i=>{}),
+          "unfinished","pending still prevents a new task");
+        Require(File.ReadAllText(Path.Combine(c,"one.txt"))=="C"&&j.List().Length==2,"no new task writes");
+        Require(j.Restore(j.Review(),()=>true)==1&&File.ReadAllText(Path.Combine(b,"one.txt"))=="B1"&&
+          File.ReadAllText(Path.Combine(b,"two.txt"))=="B2","quick recovery still resumes the pending receipt");
+        Require(j.Restore(j.Review(Receipt(j,finished),true),()=>true)==1,"older receipt after pending resolved");
+      }
+      {
+        var j=Store("history-new-conflict");var a=Folder("history-new-conflict/A");var b=Folder("history-new-conflict/B");
+        Put(a,"one.txt","A");Put(b,"one.txt","B");
+        var first=Renamed(j,a,"First");Renamed(j,b,"Second");
+        var path=Receipt(j,first);string before=Hash(path);
+        var ready=j.Review(path,true);
+        string collision=Put(a,"one.txt","arrived after preview");
+        RefusedWith(()=>j.Restore(ready,()=>true),"original path","confirmation rechecks a new conflicting name");
+        Require(Hash(path)==before&&File.ReadAllText(collision)=="arrived after preview"&&
+          File.ReadAllText(Path.Combine(a,"First-001.txt"))=="A","no overwrite and no archive");
+        File.Move(collision,Path.Combine(a,"held-copy.txt"));
+        Require(j.Restore(j.Review(path,true),()=>true)==1&&File.ReadAllText(Path.Combine(a,"held-copy.txt"))=="arrived after preview",
+          "new verified preview permits safe retry");
+      }
+    }
     static void Main(string[] args){
       root=Path.GetFullPath(Environment.GetEnvironmentVariable("RB_TEST_ROOT"));
       if(!Path.GetFileName(root).StartsWith("sandbox-")||!File.Exists(Path.Combine(root,"fixtures.only")))throw new Exception("Sandbox not prepared");
+      if(args.Length==1&&args[0]=="--choice-prepare"){ChoicePrepare();return;}
+      if(args.Length==1&&args[0]=="--choice-restart"){ChoiceRestart();return;}
+      if(args.Length==1&&args[0]=="--alias-prepare"){AliasPrepare();return;}
+      if(args.Length==1&&args[0]=="--alias-check"){AliasCheck();return;}
       if(args.Length>0&&args[0]=="--crash-test"){
         string f=Folder("crash");Put(f,"one.txt","first");Put(f,"two.txt","second");
         Batch.Preview(f,false,"Test").Apply(Store("crash"),()=>true,i=>{if(i==1)Environment.Exit(23);});
@@ -155,6 +311,7 @@ namespace BridgeFiles {
         Refused(()=>b.Undo(j,before),"refuse stale restore scope");
         Require(b.Undo(j,b.Restorable())==1&&File.Exists(Path.Combine(f,"A.txt"))&&File.Exists(Path.Combine(f,"B.txt")),"resume undo");
       }
+      HistoryPolicy();
       Console.WriteLine("PASS local synthetic checks: "+steps);
     }
   }

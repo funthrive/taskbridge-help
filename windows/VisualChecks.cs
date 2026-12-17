@@ -44,6 +44,15 @@ namespace BridgeFiles {
           TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak);
         Check(size.Height<=c.ClientSize.Height,"Text clipped: "+c.Text);
       }
+      if(recoveryActions.Visible){
+        foreach(Control c in recoveryActions.Controls){
+          Check(new Rectangle(Point.Empty,recoveryActions.ClientSize).Contains(c.Bounds),
+            "Recovery button outside its layout");
+          var size=TextRenderer.MeasureText(c.Text,c.Font,new Size(Math.Max(16,c.ClientSize.Width-6),8192),
+            TextFormatFlags.NoPadding|TextFormatFlags.NoPrefix|TextFormatFlags.WordBreak);
+          Check(size.Height<=c.ClientSize.Height,"Recovery button text clipped: "+c.Text);
+        }
+      }
       var activeMode=mode.SelectedItem as string;
       if(mode.Visible&&activeMode!=null){
         Size name=TextRenderer.MeasureText(activeMode,mode.Font);
@@ -106,6 +115,69 @@ namespace BridgeFiles {
         "Read-only rows must be localized");
       float scale=dpi/96f;
       RenderPanel(target,new Rectangle(0,0,(int)Math.Ceiling(760*scale),(int)Math.Ceiling(530*scale)),dpi);
+    }
+    public void RecoveryPickerFixture(string sandbox){
+      Check(!Visible&&liveCulture()&&state==Path.Combine(sandbox,"unused"),"isolated recovery window");
+      var journal=Storage();
+      foreach(var leaf in new[]{"A","B"}){
+        var dir=Path.Combine(sandbox,leaf);Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir,"one.txt"),leaf+" first");
+        File.WriteAllText(Path.Combine(dir,"two.txt"),leaf+" second");
+        Batch.Preview(dir,false,"Fixture").Apply(journal,()=>true,n=>{});
+        Thread.Sleep(30);
+      }
+      var blocker=Path.Combine(sandbox,"B","one.txt");
+      File.WriteAllText(blocker,"Later fixture");
+      var receiptsBefore=journal.List();
+      Restore();
+      Check(plan==null&&recover.Enabled&&receipts.Enabled&&
+        status.Text.Contains(T("原位置已有其他项目","Something else is at the original path")),
+        "quick restore still refuses latest B");
+      Check(receipts.Text==T("选择收据","Choose receipt"),"Localized receipt entry");
+      string picked=null;
+      using(var chooser=new ReceiptPicker(journal.Completed(),chinese)){
+        var handle=chooser.TestRows.Handle;
+        Check(handle!=IntPtr.Zero&&!chooser.Visible&&chooser.TestRows.Items.Count==2&&
+          chooser.TestRows.Items[0].SubItems[1].Text=="B"&&chooser.TestRows.Items[1].SubItems[1].Text=="A",
+          "actual native receipt picker ordering");
+        Check(chooser.AcceptButton==chooser.CancelButton&&chooser.CancelButton.DialogResult==DialogResult.Cancel&&
+          !chooser.TestPreview.Enabled,"keyboard defaults to no action without selecting anything");
+        chooser.TestRows.Items[1].Selected=true;Application.DoEvents();
+        picked=chooser.Selection;
+        Check(chooser.TestPreview.Enabled&&picked==receiptsBefore[1]&&
+          chooser.TestPreview.Text==T("预览恢复","Preview recovery"),"selection and localized preview action");
+      }
+      var original=Path.Combine(sandbox,"A","one.txt");
+      ShowRestore(journal.Review(picked,true));
+      Check(plan!=null&&undoReview.Chosen&&undoRows.Count==2&&apply.Enabled&&
+        apply.Text==T("确认恢复","Confirm recovery")&&!File.Exists(original)&&journal.List().SequenceEqual(receiptsBefore),
+        "restoration needs a distinct confirmation after read-only preview");
+      var remembered=undoReview;
+      SetLanguage(!chinese);
+      Check(undoReview==remembered&&undoRows.Count==2&&list.Columns[1].Text==T("将恢复为","Restore as"),
+        "language switch preserves exact preview and scope");
+      SetLanguage(!chinese);
+      Drain(ConfirmRestore());
+      Check(!File.Exists(receiptsBefore[1])&&File.Exists(receiptsBefore[0])&&
+        File.ReadAllText(original)=="A first"&&File.ReadAllText(blocker)=="Later fixture",
+        "actual confirm path restores selected A and preserves B");
+      var pending=Path.Combine(sandbox,"later");Directory.CreateDirectory(pending);
+      File.WriteAllText(Path.Combine(pending,"one.txt"),"P");
+      File.WriteAllText(Path.Combine(pending,"two.txt"),"Q");
+      int changed=0;
+      try{Batch.Preview(pending,false,"Fixture").Apply(journal,()=>changed==0,n=>changed=n);}
+      catch(Stop){}
+      Check(changed==1,"fixture denied new writes after the first loss of connectivity");
+      Drain(ChooseReceipt());
+      Check(plan==null&&status.Text.Contains(T("有未完成任务","An unfinished task comes first")),
+        "history cannot skip pending");
+      Restore();
+      Check(undoReview!=null&&!undoReview.Chosen&&undoRows.Count==1&&plan.Root==pending,
+        "normal quick recovery still puts pending first");
+      Drain(ConfirmRestore());
+      Check(journal.List().Single()==receiptsBefore[0]&&File.ReadAllText(Path.Combine(pending,"one.txt"))=="P",
+        "pending quick recovery succeeds without touching blocked B");
+      Check(!Visible,"test never opens a foreground window");
     }
     bool liveCulture(){
       return (language.Text=="English"&&codeTitle.Text=="连接码")||(language.Text=="中文"&&codeTitle.Text=="Pairing code");
@@ -186,6 +258,16 @@ namespace BridgeFiles {
                 window.RenderTo(Path.Combine(dir,name+"-"+dpi+"-"+type+".png"),type,dpi);
             }
         Console.WriteLine("PASS hidden WinForms: 18 layouts, both languages, 96/144/192 DPI bounds, localized consent and preserved scope");
+        try{
+          foreach(string name in new[]{"zh-CN","en-US"}){
+            Thread.CurrentThread.CurrentUICulture=CultureInfo.GetCultureInfo(name);
+            var recovery=Path.Combine(dir,"recovery-"+name);
+            Directory.CreateDirectory(recovery);
+            Environment.SetEnvironmentVariable("RB_VISUAL_ONLY",recovery);
+            using(var window=new Window())window.RecoveryPickerFixture(recovery);
+          }
+        }finally{Environment.SetEnvironmentVariable("RB_VISUAL_ONLY",dir);}
+        Console.WriteLine("PASS native restored-receipt selection, preview, explicit confirmation and pending priority in both languages");
       }catch(Exception e){
         Console.WriteLine("FAILED "+e.GetType().Name+": "+e.Message);
         Environment.ExitCode=2;
