@@ -1,7 +1,21 @@
 'use strict';
 const $=id=>document.getElementById(id);
+// The unchanged Desk MAX_SESSION is authoritative. check_draft.py verifies this UI label against it.
+const TASK_MINUTES=20;
+const draftControls=document.createElement('div');
+draftControls.className='row draft-controls';
+const draftSafety=document.createElement('p');
+draftSafety.id='draftSafety';draftSafety.className='small';
+const copySource=document.createElement('button');
+copySource.type='button';copySource.id='copySource';copySource.className='link';
+draftControls.append(draftSafety,copySource);
+$('source').after(draftControls);
+$('source').setAttribute('aria-describedby','draftSafety');
 const copy={
  zh:{
+  draftSafety:'原文不会自动保存。断连约 {seconds} 秒或任务满 {minutes} 分钟后会清空。',
+  copySource:'复制原文',sourceCopied:'已复制原文。',sourceSelected:'已选中原文，请手动复制。',
+  taskExpired:'本次任务已结束，原文已清空。',taskDisconnected:'连接已超时，本页原文已清空。',startNew:'开始新任务',loginEnded:'已退出登录，任务内容已清空。',
   ownerLogin:'用通行密钥登录',ownerRegister:'添加通行密钥',ownerLogout:'退出',ownerContinue:'继续',ownerFallback:'使用原访问码',ownerBack:'改用通行密钥',ownerIntro:'用这台设备的指纹、人脸或锁屏方式验证。',
   ownerUnsupported:'当前浏览器不支持通行密钥。请在支持的浏览器打开本页。',owner_grant:'这条登记链接已失效，请从管理员端重新签发。',owner_cap:'已达到通行密钥上限。',
   passkey_missing:'尚未登记通行密钥。',passkey_rejected:'这次通行密钥验证未通过，或验证已过期。',passkey_cancel:'未完成设备验证，可以重试。',owner_required:'请先用通行密钥登录。',passkey_registered:'这个通行密钥已经登记。',
@@ -26,6 +40,9 @@ const copy={
   invalid:'请检查内容长度和特殊字符。',confirmError:'请先预览并确认。',rolledBack:'操作未确认，未自动重试。请核对后再试。'
  },
  en:{
+  draftSafety:'Not saved automatically. The original is cleared after about {seconds} seconds offline or {minutes} minutes in one task.',
+  copySource:'Copy original',sourceCopied:'Original copied.',sourceSelected:'Original selected. Copy it manually.',
+  taskExpired:'This task has ended and the original was cleared.',taskDisconnected:'The connection timed out. The original was cleared from this page.',startNew:'Start a new task',loginEnded:'Signed out and cleared the task.',
   ownerLogin:'Sign in with a passkey',ownerRegister:'Add a passkey',ownerLogout:'Sign out',ownerContinue:'Continue',ownerFallback:'Use the previous access code',ownerBack:'Use a passkey instead',ownerIntro:'Use your device’s fingerprint, face, or screen lock.',
   ownerUnsupported:'This browser does not support passkeys. Open this page in a supported browser.',owner_grant:'This enrollment link has expired. Get a new one from the administrator.',owner_cap:'Passkey limit reached.',
   passkey_missing:'No passkey has been registered yet.',passkey_rejected:'Passkey verification failed or expired.',passkey_cancel:'Device verification was not completed. You can try again.',owner_required:'Sign in with a passkey first.',passkey_registered:'This passkey is already registered.',
@@ -53,6 +70,7 @@ const copy={
 let lang=navigator.language.toLowerCase().startsWith('zh')?'zh':'en';
 let info=null,token='',nonce=0,mode='checklist',stage='compose',plan=null,last='',note='',problem='';
 let busy=false,online=true,loading=true,timer=null,until=0,pinging=false,pending=null,fallback=false;
+let finishedTask=false,recheckLogin=false,checkingLogin=false;
 const t=(name,args={})=>(copy[lang][name]||copy[lang].failed).replace(/\{(\w+)\}/g,(_,k)=>String(args[k]??''));
 const ai=()=>mode==='summary'||mode==='rewrite';
 function set(id,text){if($(id).textContent!==text)$(id).textContent=text;}
@@ -71,7 +89,7 @@ function state(){
   set('ownerFallback',t(fallback?'ownerBack':'ownerFallback'));
   $('signOut').hidden=!info?.signedIn;
   $('signOut').disabled=busy;
-  const entry=info?.owner&&!fallback?(ownerAuth.grant?'ownerRegister':info.signedIn?'ownerContinue':'ownerLogin'):'start';
+  const entry=info?.owner&&!fallback?(ownerAuth.grant?'ownerRegister':info.signedIn?(finishedTask?'startNew':'ownerContinue'):'ownerLogin'):'start';
   $('start').disabled=loading||busy;
   set('start',t(loading||busy?'loading':info?entry:'retry'));
   set('intro',t(info?.owner?'ownerIntro':'intro'));
@@ -100,6 +118,9 @@ function state(){
   set('hint',t(mode+'Hint'));
   $('source').placeholder=t('input');$('ask').placeholder=t('askPlaceholder');
   set('count',$('source').value.length+' / 8000');
+  set('draftSafety',t('draftSafety',{seconds:info.lease,minutes:TASK_MINUTES}));
+  set('copySource',t('copySource'));
+  copySource.disabled=busy||!$('source').value;
   for(const id of ['compose','review','working','result'])$(id).hidden=id!==stage;
   const step=stage==='compose'?0:stage==='review'?1:2;
   if(stage!=='files')[...$('steps').children].forEach((child,i)=>child.setAttribute('aria-current',i===step?'step':'false'));
@@ -148,16 +169,31 @@ async function api(path,payload,auth=token,control=null,keepalive=false){
     return body;
   }finally{clearTimeout(timeout);}
 }
+async function readInfo(){
+  const res=await fetch('/api/info',{cache:'no-store',credentials:'same-origin',mode:'same-origin',redirect:'error',signal:AbortSignal.timeout(4500)});
+  if(!res.ok)throw Error();
+  const obj=await res.json();
+  if(!Array.isArray(obj.modes)||!obj.lease)throw Error();
+  return obj;
+}
 async function setup(){
   loading=true;say();state();
-  try{
-    const res=await fetch('/api/info',{cache:'no-store',credentials:'same-origin',mode:'same-origin',redirect:'error',signal:AbortSignal.timeout(4500)});
-    if(!res.ok)throw Error();
-    const obj=await res.json();
-    if(!Array.isArray(obj.modes)||!obj.lease)throw Error();
-    info=obj;
-  }catch{info=null;say('','failed');}
+  try{info=await readInfo();}
+  catch{info=null;say('','failed');}
   finally{loading=false;state();}
+}
+async function refreshLogin(){
+  if(!recheckLogin||checkingLogin||token||busy||!navigator.onLine)return;
+  const mark=nonce;
+  checkingLogin=true;
+  try{
+    const next=await readInfo();
+    if(mark!==nonce||token)return;
+    const previouslySignedIn=info?.signedIn;
+    info=next;recheckLogin=false;state();
+    if(previouslySignedIn&&!info.signedIn)say(note,'owner_required');
+  }catch{/* Keep the task outcome; an offline browser cannot check sign-in. */}
+  finally{checkingLogin=false;}
 }
 function wipe(){
   files.clear();nonce++;pending?.abort();pending=null;plan=null;last='';busy=false;
@@ -165,11 +201,12 @@ function wipe(){
   for(const id of ['output','original','reviewGoal','scope','provider','chat'])$(id).replaceChildren();
   mode='checklist';stage='compose';fallback=false;say();
 }
-function finish(revoke=true){
+function finish(revoke=true,outcome='lost'){
   const bearer=token;
+  if(bearer)finishedTask=true;
   clearInterval(timer);token='';online=true;pinging=false;wipe();state();
   if(!bearer)return;
-  say('lost');
+  say(outcome);
   $('welcome').focus();
   if(revoke){
     const mark=nonce;
@@ -179,7 +216,7 @@ function finish(revoke=true){
   }
 }
 function valid(){
-  if(token&&Date.now()>=until)finish(false);
+  if(token&&Date.now()>=until)sessionLost('timed_out');
   return !!token;
 }
 async function tick(){
@@ -223,9 +260,12 @@ async function clearTask(){
   finally{if(mark===nonce){busy=false;state();}}
 }
 function sessionLost(reason){
-  if(reason==='owner_required'&&info?.owner)info.signedIn=false;
-  finish(false);
-  if(reason==='owner_required')say('','owner_required');
+  const needSignIn=reason==='owner_required';
+  if(needSignIn&&info?.owner)info.signedIn=false;
+  finish(false,reason==='timed_out'?'taskDisconnected':'taskExpired');
+  if(needSignIn)say(note,'owner_required');
+  recheckLogin=!needSignIn&&!!info?.signedIn;
+  void refreshLogin();
 }
 $('openForm').onsubmit=async e=>{
   e.preventDefault();if(loading||busy||token)return;
@@ -240,20 +280,35 @@ $('openForm').onsubmit=async e=>{
     const start=Date.now();
     const row=await api('start',{invite:$('invite').value});
     if(nonce!==mark){api('end',{},row.session).catch(()=>{});return;}
-    token=row.session;delete row.session;info=row;
+    token=row.session;delete row.session;info=row;finishedTask=false;recheckLogin=false;
     until=start+info.lease*1000;online=true;mode='checklist';modes();select('compose');
     timer=setInterval(tick,3000);
   }catch(e){
     if(mark===nonce){
-      if(info.owner&&e.message==='owner_required')info.signedIn=false;
-      say('',Object.hasOwn(copy[lang],e.message)?e.message:'failed');
+      if(info.owner&&e.message==='owner_required'){info.signedIn=false;recheckLogin=false;}
+      say(e.message==='owner_required'&&finishedTask?'taskExpired':'',Object.hasOwn(copy[lang],e.message)?e.message:'failed');
     }
   }
   finally{if(mark===nonce){$('invite').value='';busy=false;state();}}
 };
 $('fileTab').onclick=()=>{if(!busy&&stage==='compose'){say();select('files');}};
 $('textTab').onclick=()=>{if(!busy&&!files.locked()&&stage==='files'){files.clear();say();select('compose');}};
-$('source').oninput=()=>set('count',$('source').value.length+' / 8000');
+$('source').oninput=()=>{
+  set('count',$('source').value.length+' / 8000');
+  copySource.disabled=busy||!$('source').value;
+};
+copySource.onclick=async()=>{
+  if(!valid()||!$('source').value)return;
+  const mark=nonce;
+  try{
+    await navigator.clipboard.writeText($('source').value);
+    if(mark===nonce)say('sourceCopied');
+  }catch{
+    if(mark!==nonce)return;
+    $('source').focus();$('source').select();
+    say('sourceSelected');
+  }
+};
 $('lang').onclick=()=>{lang=lang==='zh'?'en':'zh';localize();};
 $('ownerFallback').onclick=()=>{
   fallback=!fallback;say();state();
@@ -265,7 +320,7 @@ $('signOut').onclick=async()=>{
   finish(false);busy=true;state();
   try{
     await api('owner/logout',{},'');
-    info.signedIn=false;say('ended');
+    info.signedIn=false;recheckLogin=false;say('loginEnded');
   }catch{say('','failed');}
   finally{busy=false;state();}
 };
@@ -322,7 +377,11 @@ $('download').onclick=()=>{
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 addEventListener('offline',()=>{if(token){online=false;state();}});
-addEventListener('online',tick);
+function reconnect(){
+  if(token)void tick();
+  else void refreshLogin();
+}
+addEventListener('online',reconnect);
 addEventListener('pagehide',()=>finish());
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick();});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)reconnect();});
 localize();setup();

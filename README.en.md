@@ -21,6 +21,8 @@
 
 Disconnecting does not delete the downloaded EXE, TXT files you saved, or receipts you agreed to retain. No installed service, background task receiver, or persisted pairing token. File operations require Windows x64, .NET Framework 4.8, and a local fixed NTFS drive. No overwrite, swaps, or junction traversal. Pause any sync software before renaming.
 
+Drafts are not saved automatically. A brief drop can recover; a timed-out connection or a task reaching 20 minutes clears the original. Use **Copy original** if you want to keep it. The passkey sign-in is separate from the task, so a signed-in owner can start a new one directly.
+
 ### Run and deploy
 
 The default mode requires Python 3.11+ and has no extra runtime dependencies.
