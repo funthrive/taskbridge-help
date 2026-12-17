@@ -209,6 +209,7 @@ class Session:
     device: bytes = b''
     device_until: float = 0
     mode: str = ''
+    principal: bytes = b''
 
     def erase(self):
         if self.work:
@@ -301,7 +302,22 @@ class Desk:
                     return {'live': action=='live'}
         raise Refusal(401,'pair_invalid')
 
-    def request(self, action, body, token, client='loopback'):
+    def expire_principals(self, approved):
+        with self.lock:
+            valid=approved()
+            for key,room in list(self.rooms.items()):
+                if room.principal and room.principal not in valid:
+                    self.rooms.pop(key).erase()
+
+    def revoke_principal(self, principal):
+        if not principal:
+            return
+        with self.lock:
+            for key,room in list(self.rooms.items()):
+                if room.principal == principal:
+                    self.rooms.pop(key).erase()
+
+    def request(self, action, body, token, client='loopback', principal=b''):
         with self.lock:
             self.expire()
             if action in ('claim','live','detach'):
@@ -310,16 +326,18 @@ class Desk:
                 self.limited('start', client, 8)
                 fields(body, 'invite')
                 value = clean(body['invite'], 160, True)
-                require(not self.access or compare_digest(digest(value), self.access), 'access', 401)
+                require(principal or not self.access or compare_digest(digest(value), self.access), 'access', 401)
                 require(len(self.rooms) < CAPACITY, 'busy', 503)
                 token = secrets.token_urlsafe(32)
                 now = self.clock()
-                self.rooms[digest(token)] = Session(now, now)
+                self.rooms[digest(token)] = Session(now, now, principal=principal)
                 return {'session': token, **self.info()}
             require(isinstance(token, str) and re.fullmatch(r'[A-Za-z0-9_-]{43}', token), 'ended', 401)
             key = digest(token)
             room = self.rooms.get(key)
-            require(room is not None, 'ended', 401)
+            require(room is not None,'ended',401)
+            require(not room.principal or principal or not self.access,'owner_required',401)
+            require(room.principal == principal,'ended',401)
             if action == 'end':
                 fields(body)
                 self.rooms.pop(key).erase()

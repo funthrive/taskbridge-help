@@ -1,0 +1,3 @@
+# Optional owner-only authentication dependencies; no dependency for the default site.
+webauthn==2.7.1
+

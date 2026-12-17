@@ -37,7 +37,7 @@ def startup_release():
     source=Path(__file__).resolve().parent
     with TemporaryDirectory(prefix='taskbridge-startup-') as name:
         root=Path(name)
-        for file in ['assist.py','serve.py']:
+        for file in ['assist.py','serve.py','owner.py']:
             shutil.copyfile(source/file,root/file)
         shutil.copytree(source/'web',root/'web')
         (root/'windows').mkdir()

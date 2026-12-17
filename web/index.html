@@ -6,6 +6,7 @@
 <title>TaskBridge · 文字助手</title>
 <link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
 <script defer src="/files.js"></script>
+<script defer src="/owner.js"></script>
 <script defer src="/main.js"></script>
 </head>
 <body>
@@ -15,6 +16,7 @@
     <div class="tools">
       <button id="lang" class="link">English</button>
       <button id="end" class="danger" data-i="end" hidden>结束</button>
+      <button id="signOut" class="link" data-i="ownerLogout" hidden>退出</button>
     </div>
   </div>
 </header>
@@ -48,6 +50,7 @@
         </label>
         <button type="submit" id="start" class="primary" disabled>连接中…</button>
       </form>
+      <button type="button" class="link" id="ownerFallback" hidden></button>
       <p id="mode" class="small"></p>
     </div>
   </section>

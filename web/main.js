@@ -2,6 +2,9 @@
 const $=id=>document.getElementById(id);
 const copy={
  zh:{
+  ownerLogin:'用通行密钥登录',ownerRegister:'添加通行密钥',ownerLogout:'退出',ownerContinue:'继续',ownerFallback:'使用原访问码',ownerBack:'改用通行密钥',ownerIntro:'用这台设备的指纹、人脸或锁屏方式验证。',
+  ownerUnsupported:'当前浏览器不支持通行密钥。请在支持的浏览器打开本页。',owner_grant:'这条登记链接已失效，请从管理员端重新签发。',owner_cap:'已达到通行密钥上限。',
+  passkey_missing:'尚未登记通行密钥。',passkey_rejected:'这次通行密钥验证未通过，或验证已过期。',passkey_cancel:'未完成设备验证，可以重试。',owner_required:'请先用通行密钥登录。',passkey_registered:'这个通行密钥已经登记。',
   title:'任务助手',welcome:'今天要整理什么？',intro:'处理文字或整理电脑里的文件，确认范围后再开始。',textTab:'文字处理',fileTab:'文件整理',code:'访问码',start:'开始',retry:'重试连接',loading:'连接中…',
   local:'AI 尚未配置。可先按行整理清单或段落。',network:'AI 服务：{host}。只在你确认时发送。',privacy:'不接管你的设备。结束后本站清除会话。',
   end:'结束',reset:'撤回并清空',connected:'已连接',sync:'连接中断，正在重试',first:'说需求',second:'确认范围',third:'收取结果',
@@ -23,6 +26,9 @@ const copy={
   invalid:'请检查内容长度和特殊字符。',confirmError:'请先预览并确认。',rolledBack:'操作未确认，未自动重试。请核对后再试。'
  },
  en:{
+  ownerLogin:'Sign in with a passkey',ownerRegister:'Add a passkey',ownerLogout:'Sign out',ownerContinue:'Continue',ownerFallback:'Use the previous access code',ownerBack:'Use a passkey instead',ownerIntro:'Use your device’s fingerprint, face, or screen lock.',
+  ownerUnsupported:'This browser does not support passkeys. Open this page in a supported browser.',owner_grant:'This enrollment link has expired. Get a new one from the administrator.',owner_cap:'Passkey limit reached.',
+  passkey_missing:'No passkey has been registered yet.',passkey_rejected:'Passkey verification failed or expired.',passkey_cancel:'Device verification was not completed. You can try again.',owner_required:'Sign in with a passkey first.',passkey_registered:'This passkey is already registered.',
   title:'Task assistant',welcome:'What can I help you organize?',intro:'Work on text or tidy files on your PC. Review the scope before starting.',textTab:'Text',fileTab:'Files',code:'Access code',start:'Get started',retry:'Try again',loading:'Connecting…',
   local:'AI is not configured. You can still make a checklist or tidy paragraphs.',network:'AI provider: {host}. Text is sent only when you confirm.',privacy:'No device control. This site clears session data when you finish.',
   end:'End',reset:'Clear task and chat',connected:'Connected',sync:'Reconnecting…',first:'Request',second:'Review',third:'Result',
@@ -46,7 +52,7 @@ const copy={
 };
 let lang=navigator.language.toLowerCase().startsWith('zh')?'zh':'en';
 let info=null,token='',nonce=0,mode='checklist',stage='compose',plan=null,last='',note='',problem='';
-let busy=false,online=true,loading=true,timer=null,until=0,pinging=false,pending=null;
+let busy=false,online=true,loading=true,timer=null,until=0,pinging=false,pending=null,fallback=false;
 const t=(name,args={})=>(copy[lang][name]||copy[lang].failed).replace(/\{(\w+)\}/g,(_,k)=>String(args[k]??''));
 const ai=()=>mode==='summary'||mode==='rewrite';
 function set(id,text){if($(id).textContent!==text)$(id).textContent=text;}
@@ -59,13 +65,20 @@ function say(infoKey='',error=''){
 const files=buildFiles({$,lang:()=>lang,valid:()=>valid(),session:()=>token,report:say,send:run,select:stage=>select(stage)});
 function state(){
   $('entry').hidden=!!token;$('room').hidden=!token;$('end').hidden=!token;
-  $('accessWrap').hidden=!info?.invite;
+  $('accessWrap').hidden=!info?.invite||!!info.owner&&!fallback;
+  $('ownerFallback').hidden=!info?.owner||!info.invite||info.signedIn||ownerAuth.grant;
+  $('ownerFallback').disabled=busy;
+  set('ownerFallback',t(fallback?'ownerBack':'ownerFallback'));
+  $('signOut').hidden=!info?.signedIn;
+  $('signOut').disabled=busy;
+  const entry=info?.owner&&!fallback?(ownerAuth.grant?'ownerRegister':info.signedIn?'ownerContinue':'ownerLogin'):'start';
   $('start').disabled=loading||busy;
-  set('start',t(loading||busy?'loading':info?'start':'retry'));
+  set('start',t(loading||busy?'loading':info?entry:'retry'));
+  set('intro',t(info?.owner?'ownerIntro':'intro'));
   $('mode').hidden=!info;
   set('mode',info?.provider?t('network',{host:info.provider}):t('local'));
   if(!token)return;
-  $('category').hidden=!['files','compose'].includes(stage);
+  $('category').hidden=!!info?.owner&&info.signedIn||!['files','compose'].includes(stage);
   $('textTab').setAttribute('aria-pressed',String(stage!=='files'));
   $('fileTab').setAttribute('aria-pressed',String(stage==='files'));
   $('textTab').disabled=busy||files.locked();$('fileTab').disabled=busy;
@@ -127,7 +140,7 @@ async function api(path,payload,auth=token,control=null,keepalive=false){
   try{
     const headers={'Content-Type':'application/json'};
     if(auth)headers.Authorization='Bearer '+auth;
-    const result=await fetch('/api/'+path,{method:'POST',credentials:'omit',cache:'no-store',
+    const result=await fetch('/api/'+path,{method:'POST',credentials:info?.owner||path.startsWith('owner/')?'same-origin':'omit',cache:'no-store',
       mode:'same-origin',redirect:'error',referrerPolicy:'strict-origin',signal:ctl.signal,
       body:JSON.stringify(payload),headers,keepalive});
     const body=await result.json();
@@ -138,7 +151,7 @@ async function api(path,payload,auth=token,control=null,keepalive=false){
 async function setup(){
   loading=true;say();state();
   try{
-    const res=await fetch('/api/info',{cache:'no-store',credentials:'omit',mode:'same-origin',redirect:'error',signal:AbortSignal.timeout(4500)});
+    const res=await fetch('/api/info',{cache:'no-store',credentials:'same-origin',mode:'same-origin',redirect:'error',signal:AbortSignal.timeout(4500)});
     if(!res.ok)throw Error();
     const obj=await res.json();
     if(!Array.isArray(obj.modes)||!obj.lease)throw Error();
@@ -150,7 +163,7 @@ function wipe(){
   files.clear();nonce++;pending?.abort();pending=null;plan=null;last='';busy=false;
   for(const id of ['source','goal','ask','invite'])$(id).value='';
   for(const id of ['output','original','reviewGoal','scope','provider','chat'])$(id).replaceChildren();
-  mode='checklist';stage='compose';say();
+  mode='checklist';stage='compose';fallback=false;say();
 }
 function finish(revoke=true){
   const bearer=token;
@@ -180,7 +193,7 @@ async function tick(){
     files.sync(response,sentAt);online=true;
   }catch(e){
     if(bearer!==token)return;
-    if(e.message==='ended'){finish(false);return;}
+    if(e.message==='ended'||e.message==='owner_required'){sessionLost(e.message);return;}
     online=false;
   }finally{if(bearer===token){pinging=false;state();}}
 }
@@ -192,7 +205,7 @@ async function run(action,data,done){
     if(mark===nonce&&valid())done(response);
   }catch(e){
     if(mark!==nonce)return;
-    if(e.message==='ended'){finish(false);return;}
+    if(e.message==='ended'||e.message==='owner_required'){sessionLost(e.message);return;}
     if(action==='process'){plan=null;select('compose');}
     const code=e.message==='confirm'?'confirmError':e.message;
     say('',Object.hasOwn(copy[lang],code)?code:'rolledBack');
@@ -209,25 +222,53 @@ async function clearTask(){
   }catch{if(mark===nonce)finish();}
   finally{if(mark===nonce){busy=false;state();}}
 }
+function sessionLost(reason){
+  if(reason==='owner_required'&&info?.owner)info.signedIn=false;
+  finish(false);
+  if(reason==='owner_required')say('','owner_required');
+}
 $('openForm').onsubmit=async e=>{
   e.preventDefault();if(loading||busy||token)return;
   if(!info){setup();return;}
-  const start=Date.now(),mark=++nonce;
+  const mark=++nonce;
   busy=true;say();state();
   try{
+    if(info.owner&&!fallback&&(!info.signedIn||ownerAuth.grant)){
+      await ownerAuth.authenticate((path,body)=>api('owner/'+path,body,''));
+      info.signedIn=true;
+    }
+    const start=Date.now();
     const row=await api('start',{invite:$('invite').value});
     if(nonce!==mark){api('end',{},row.session).catch(()=>{});return;}
     token=row.session;delete row.session;info=row;
     until=start+info.lease*1000;online=true;mode='checklist';modes();select('compose');
     timer=setInterval(tick,3000);
-  }catch(e){if(mark===nonce)say('',Object.hasOwn(copy[lang],e.message)?e.message:'failed');}
+  }catch(e){
+    if(mark===nonce){
+      if(info.owner&&e.message==='owner_required')info.signedIn=false;
+      say('',Object.hasOwn(copy[lang],e.message)?e.message:'failed');
+    }
+  }
   finally{if(mark===nonce){$('invite').value='';busy=false;state();}}
 };
 $('fileTab').onclick=()=>{if(!busy&&stage==='compose'){say();select('files');}};
 $('textTab').onclick=()=>{if(!busy&&!files.locked()&&stage==='files'){files.clear();say();select('compose');}};
 $('source').oninput=()=>set('count',$('source').value.length+' / 8000');
 $('lang').onclick=()=>{lang=lang==='zh'?'en':'zh';localize();};
+$('ownerFallback').onclick=()=>{
+  fallback=!fallback;say();state();
+  (fallback?$('invite'):$('start')).focus();
+};
 $('end').onclick=()=>finish();
+$('signOut').onclick=async()=>{
+  if(busy||!info?.signedIn)return;
+  finish(false);busy=true;state();
+  try{
+    await api('owner/logout',{},'');
+    info.signedIn=false;say('ended');
+  }catch{say('','failed');}
+  finally{busy=false;state();}
+};
 $('cancel').onclick=$('fresh').onclick=clearTask;
 $('talk').onclick=()=>{
   const text=$('ask').value.trim();
