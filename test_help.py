@@ -1,11 +1,18 @@
 """Synthetic clients only; neither network providers nor customer accounts."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from hashlib import sha256
 from http.client import HTTPConnection
+from pathlib import Path
+from socket import socket
+from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from unittest.mock import patch
 import json
 import os
+import shutil
+import subprocess
+import sys
 import unittest
 
 from assist import ApprovedChat, ProviderConnection, Desk, Refusal, UnavailableGate, config_model
@@ -22,6 +29,28 @@ def service(desk,public=None,package=None):
         finally:
             app.shutdown()
             thread.join(2)
+
+
+@contextmanager
+def startup_release():
+    # Copy only source into a synthetic release. Do not use any real deployment or binary.
+    source=Path(__file__).resolve().parent
+    with TemporaryDirectory(prefix='taskbridge-startup-') as name:
+        root=Path(name)
+        for file in ['assist.py','serve.py']:
+            shutil.copyfile(source/file,root/file)
+        shutil.copytree(source/'web',root/'web')
+        (root/'windows').mkdir()
+        yield root
+
+
+def startup_process(root,expected=None,args=()):
+    env={k:v for k,v in os.environ.items() if not k.upper().startswith('RB_HELP_')}
+    if expected is not None:
+        env['RB_HELP_TOOL_SHA256']=expected
+    return ([sys.executable,'-X','utf8','-B','-u',str(root/'serve.py'),*args],
+            dict(cwd=root,env=env,encoding='utf-8',errors='strict',
+                 creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0)))
 
 
 def record(mode='checklist',text='会议室\n\n场地   \n 住宿'):
@@ -351,6 +380,78 @@ class HTTPTests(unittest.TestCase):
             self.assertEqual(future.result(),{'error':'cancelled'})
             self.assertFalse(self.desk.rooms)
             self.call('pulse',{},token,401)
+
+
+class StartupTests(unittest.TestCase):
+    payload=b'Synthetic bytes; not an executable.'
+
+    def setUp(self):
+        self.release=self.enterContext(startup_release())
+        self.file=self.release/'windows'/'TaskBridge-Local.exe'
+        self.expected=sha256(self.payload).hexdigest()
+
+    def launch(self, expected=None, *args):
+        command,kwargs=startup_process(self.release,expected,args)
+        return subprocess.run(command,**kwargs,capture_output=True,timeout=8)
+
+    def reject(self,result,reason):
+        self.assertEqual(result.returncode,2,result.stderr)
+        self.assertIn(reason,result.stderr)
+        self.assertEqual(result.stdout,'')  # Never announces a listening server.
+        self.assertNotIn(str(self.release),result.stderr)
+        self.assertNotIn(self.expected,result.stderr)
+        self.assertNotIn('Traceback',result.stderr)
+
+    def test_real_launcher_requires_readable_correct_package_when_enabled(self):
+        self.reject(self.launch(self.expected),'windows/TaskBridge-Local.exe is missing')
+        self.file.mkdir()  # Existing path is not a readable package.
+        self.reject(self.launch(self.expected),'windows/TaskBridge-Local.exe could not be read')
+        self.file.rmdir()
+        self.file.touch()
+        self.reject(self.launch(self.expected),'windows/TaskBridge-Local.exe is empty')
+        self.file.write_bytes(b'A different release')
+        self.reject(self.launch(self.expected),'SHA-256 does not match RB_HELP_TOOL_SHA256')
+        self.reject(self.launch(self.expected,'--check-config'),'SHA-256 does not match RB_HELP_TOOL_SHA256')
+
+    def test_bad_hash_is_diagnosed_without_echoing_environment_values(self):
+        fake='DO-NOT-ECHO-synthetic-invalid-setting'
+        for bad in [fake,'F'*64,'f'*63,' '*64,'f'*64+'\n']:
+            with self.subTest(bad=bad):
+                error=self.launch(bad)
+                self.reject(error,'RB_HELP_TOOL_SHA256 must be 64 lowercase hexadecimal')
+                self.assertNotIn(bad.strip() or fake,error.stderr)
+
+    def test_preflight_distinguishes_disabled_from_matching_final_bytes(self):
+        for value in (None,''):
+            for stray in (False,True):
+                with self.subTest(value=value,stray=stray):
+                    if stray:
+                        self.file.write_bytes(b'Not suitable for distribution')
+                    else:
+                        self.file.unlink(missing_ok=True)
+                    checked=self.launch(value,'--check-config')
+                    self.assertEqual(checked.returncode,0,checked.stderr)
+                    self.assertIn('browser-only, no Windows package',checked.stdout)
+                    self.assertNotIn('http://',checked.stdout)
+        self.file.write_bytes(self.payload)
+        checked=self.launch(self.expected,'--check-config')
+        self.assertEqual(checked.returncode,0,checked.stderr)
+        self.assertIn('Windows package SHA-256 matches',checked.stdout)
+        self.assertNotIn(self.expected,checked.stdout)
+        self.assertNotIn('http://',checked.stdout)
+
+    def test_preflight_does_not_bind_the_port(self):
+        with closing(socket()) as held:
+            held.bind(('127.0.0.1',0))
+            held.listen(1)
+            checked=self.launch(None,'--check-config','--port',str(held.getsockname()[1]))
+        self.assertEqual(checked.returncode,0,checked.stderr)
+        self.assertIn('browser-only',checked.stdout)
+
+    def test_preflight_does_not_bypass_launch_configuration(self):
+        self.reject(self.launch(None,'--check-config','--public-host','https://bad.example'),'dedicated public hostname')
+        self.reject(self.launch(None,'--check-config','--public-host','support.example.com'),'private admission code')
+        self.reject(self.launch(None,'--check-config','--port','70000'),'loopback port')
 
 
 class ProviderTests(unittest.TestCase):

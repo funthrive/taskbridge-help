@@ -7,9 +7,11 @@ Wants=network-online.target
 [Service]
 Type=simple
 DynamicUser=yes
-WorkingDirectory=/opt/taskbridge-help/current
+# Keep both paths and tool.env pinned to the same immutable release.
+WorkingDirectory=/opt/taskbridge-help/releases/release-id
 EnvironmentFile=/etc/taskbridge-help/approved.env
-ExecStart=/usr/bin/python3 -B -s /opt/taskbridge-help/current/serve.py --public-host support.example.com --port 18946
+EnvironmentFile=/opt/taskbridge-help/releases/release-id/tool.env
+ExecStart=/usr/bin/python3 -B -s /opt/taskbridge-help/releases/release-id/serve.py --public-host support.example.com --port 18946
 Restart=on-failure
 RestartSec=4s
 UMask=0077

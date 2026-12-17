@@ -163,24 +163,58 @@ class Site(ThreadingHTTPServer):
         super().server_close()
 
 
+class ToolPackageError(ValueError):
+    """Operator-only error messages. Never include environment values or resolved paths."""
+
+
+def load_tool_package(release_root, expected):
+    if not expected:
+        return None
+    if not re.fullmatch(r'[0-9a-f]{64}',expected):
+        raise ToolPackageError('RB_HELP_TOOL_SHA256 must be 64 lowercase hexadecimal characters, or empty for browser-only mode.')
+    package_path=release_root/'windows'/'TaskBridge-Local.exe'
+    try:
+        package=package_path.read_bytes()
+    except (FileNotFoundError,NotADirectoryError):
+        raise ToolPackageError('The Windows tool is enabled but windows/TaskBridge-Local.exe is missing. Check the package and checksum for this release.') from None
+    except OSError:
+        raise ToolPackageError('The Windows tool is enabled but windows/TaskBridge-Local.exe could not be read. Check the release file and permissions.') from None
+    if not package:
+        raise ToolPackageError('windows/TaskBridge-Local.exe is empty. Restore the verified package or choose a browser-only release.')
+    if sha256(package).hexdigest()!=expected:
+        raise ToolPackageError('The Windows tool SHA-256 does not match RB_HELP_TOOL_SHA256. Restore the reviewed release and its matching tool.env.')
+    return package
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--port',type=int,default=0)
     parser.add_argument('--public-host',metavar='HOSTNAME',
                         help='Use behind the dedicated HTTPS reverse proxy only (still loopback).')
+    parser.add_argument('--check-config',action='store_true',
+                        help='Check the local launch configuration and package without listening or contacting a model.')
     args=parser.parse_args()
+    if args.public_host is not None:
+        try:
+            public_name(args.public_host)
+        except ValueError as e:
+            parser.error(str(e))
     access=os.environ.get('RB_HELP_INVITE','')
     if (access or args.public_host) and not re.fullmatch(r'[!-~]{20,160}',access):
         parser.error('A strong private admission code is required for this mode.')
     gate=None if os.environ.get('RB_HELP_BILLING','off')=='off' else UnavailableGate()
     try:
+        package=load_tool_package(WEB.parent,os.environ.get('RB_HELP_TOOL_SHA256',''))
+    except ToolPackageError as e:
+        parser.error(str(e))
+    try:
         desk=Desk(model=config_model(),gate=gate,access=access)
-        package=None
-        expected=os.environ.get('RB_HELP_TOOL_SHA256','')
-        if expected:
-            package=(WEB.parent/'windows'/'TaskBridge-Local.exe').read_bytes()
-            if not package or sha256(package).hexdigest()!=expected:
-                raise ValueError('Invalid tool package')
+        if not 0<=args.port<=65535:
+            parser.error('Set a loopback port from 0 through 65535.')
+        if args.check_config:
+            tool='Windows package SHA-256 matches' if package is not None else 'browser-only, no Windows package'
+            print('TaskBridge Help configuration OK: '+tool+'.')
+            return
         with Site(args.port,desk=desk,public=args.public_host,package=package) as site:
             print('TaskBridge Help: '+site.origin+'/',flush=True)
             try:
@@ -188,7 +222,7 @@ def main():
             except KeyboardInterrupt:
                 pass
     except (ValueError,OSError):
-        parser.error('The site could not start. Check the local port and approved provider configuration.')
+        parser.error('The site could not start. Check the loopback port and approved provider configuration.')
 
 
 if __name__=='__main__':

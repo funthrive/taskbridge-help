@@ -1,17 +1,20 @@
 """Isolated browser, synthetic text only. Remote calls and clipboard are never used."""
 from contextlib import contextmanager
 from pathlib import Path
+from queue import Queue
+from threading import Thread
 from urllib.parse import urlsplit
 from tempfile import TemporaryDirectory
 import os
 import hashlib
+import re
 import subprocess
 from time import monotonic
 from concurrent.futures import ThreadPoolExecutor
 from playwright.sync_api import sync_playwright, expect
 
 from assist import Desk
-from test_help import FakeModel, SampleGate, service
+from test_help import FakeModel, SampleGate, service, startup_process, startup_release
 
 
 def snap(page, label):
@@ -33,33 +36,122 @@ def bounds(page):
 
 
 @contextmanager
+def visit_origin(browser,origin,locale='zh-CN',width=390):
+    errors=[]
+    authority=urlsplit(origin).netloc
+    def only_ours(route):
+        u=urlsplit(route.request.url)
+        if u.scheme!='http' or u.netloc!=authority:
+            errors.append('unexpected origin')
+            route.abort()
+        else:
+            route.continue_()
+    context=browser.new_context(locale=locale,viewport={'width':width,'height':810},
+        accept_downloads=True,service_workers='block',reduced_motion='reduce')
+    context.route('**/*',only_ours)
+    context.add_init_script("""Object.defineProperty(navigator,'clipboard',{value:{
+        writeText:async text=>{window.testClipboard=text;}
+    }});""")
+    page=context.new_page()
+    page.set_default_timeout(6000)
+    page.on('pageerror',lambda exc:errors.append(type(exc).__name__))
+    try:
+        page.goto(origin+'/')
+        expect(page.locator('#start')).to_be_enabled()
+        yield page
+        assert not errors,errors
+        assert page.evaluate('localStorage.length===0 && sessionStorage.length===0')
+    finally:
+        context.close()
+
+
+@contextmanager
 def visit(browser,desk,locale='zh-CN',width=390,package=None):
     with service(desk,package=package) as server:
-        errors=[]
-        def only_ours(route):
-            u=urlsplit(route.request.url)
-            if u.scheme!='http' or u.netloc!=server.authority:
-                errors.append('unexpected origin')
-                route.abort()
-            else:
-                route.continue_()
-        context=browser.new_context(locale=locale,viewport={'width':width,'height':810},
-            accept_downloads=True,service_workers='block',reduced_motion='reduce')
-        context.route('**/*',only_ours)
-        context.add_init_script("""Object.defineProperty(navigator,'clipboard',{value:{
-            writeText:async text=>{window.testClipboard=text;}
-        }});""")
-        page=context.new_page()
-        page.set_default_timeout(6000)
-        page.on('pageerror',lambda exc:errors.append(type(exc).__name__))
-        try:
-            page.goto(server.origin+'/')
-            expect(page.locator('#start')).to_be_enabled()
+        with visit_origin(browser,server.origin,locale,width) as page:
             yield page
-            assert not errors,errors
-            assert page.evaluate('localStorage.length===0 && sessionStorage.length===0')
+
+
+@contextmanager
+def launch_release(root,expected):
+    command,kwargs=startup_process(root,expected)
+    with subprocess.Popen(command,**kwargs,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as process:
+        ready=Queue()
+        reader=Thread(target=lambda:ready.put(process.stdout.readline()),daemon=True)
+        reader.start()
+        try:
+            line=ready.get(timeout=8).strip()
+            assert line.startswith('TaskBridge Help: http://127.0.0.1:'),line
+            origin=line.removeprefix('TaskBridge Help: ').rstrip('/')
+            assert urlsplit(origin).port in range(1,65536)
+            yield origin
         finally:
-            context.close()
+            if process.poll() is None:
+                process.terminate()
+            reader.join(timeout=3)
+            process.communicate(timeout=5)
+
+
+def release_checks(browser):
+    # Use the real startup command from separately staged releases.
+    with startup_release() as release:
+        tool=release/'windows'/'TaskBridge-Local.exe'
+        tool.write_bytes(b'An unconfigured local artifact must not be offered.')
+        with launch_release(release,'') as origin:
+            for locale,width in [('zh-CN',320),('en-US',1366)]:
+                with visit_origin(browser,origin,locale,width) as page:
+                    zh=locale=='zh-CN'
+                    page.click('#start');page.click('#fileTab');page.click('#fileReview')
+                    expect(page.locator('#fileStatus')).to_contain_text('尚未在此站发布' if zh else 'not available from this site')
+                    expect(page.locator('#fileLink')).to_be_hidden()
+                    expect(page.locator('#fileDownload')).to_be_hidden()
+                    page.click('#textTab')
+                    page.fill('#source','Reserve room\nNotify group')
+                    page.click('#preview');page.click('#confirm')
+                    expect(page.locator('#output')).to_have_text('☐ Reserve room\n☐ Notify group')
+                    bounds(page)
+                    page.click('#end')
+
+    with startup_release() as release:
+        tool=release/'windows'/'TaskBridge-Local.exe'
+        payload=b'Synthetic final bytes; never an executable.'
+        expected=hashlib.sha256(payload).hexdigest()
+        tool.write_bytes(payload)
+        with launch_release(release,expected) as origin:
+            # Running releases serve the already-verified bytes, not a changed file.
+            tool.write_bytes(b'Different bytes on disk after startup.')
+            for locale,width in [('zh-CN',390),('en-US',320)]:
+                with visit_origin(browser,origin,locale,width) as page:
+                    zh=locale=='zh-CN'
+                    page.click('#start');page.click('#fileTab');page.click('#fileReview')
+                    page.click('#getApp summary')
+                    expect(page.locator('#sha')).to_have_text('SHA-256: '+expected)
+                    note=page.locator('[data-file=save]')
+                    expect(note).to_contain_text('不是代码签名' if zh else 'not a code signature')
+                    expect(note).not_to_contain_text('未签名' if zh else 'unsigned')
+                    assert note.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+                    bounds(page)
+                    snap(page,'release-package-'+locale)
+                    with page.expect_download() as downloaded:
+                        page.click('#fileDownload')
+                    assert downloaded.value.suggested_filename=='TaskBridge-Local.exe'
+                    assert downloaded.value.path().read_bytes()==payload
+                    page.click('#fileLink')
+                    expect(page.locator('#pairNumber')).to_have_value(re.compile(r'^[A-F0-9]{20}$'))
+                    code=page.input_value('#pairNumber')
+                    def device(action,data,bearer=''):
+                        headers={'Origin':origin,'Content-Type':'application/json'}
+                        if bearer:
+                            headers['Authorization']='Bearer '+bearer
+                        return page.request.post(origin+'/api/'+action,data=data,headers=headers)
+                    claim=device('claim',dict(mode='rename',code=code))
+                    assert claim.status==200
+                    device_token=claim.json()['device']
+                    assert device('live',{},device_token).json()=={'live':True}
+                    expect(page.locator('#fileStatus')).to_contain_text('本机工具已连接' if zh else 'PC tool connected')
+                    page.click('#end')
+                    assert device('live',{},device_token).status==401
+    print('PASS real isolated launcher: browser-only and packaged, two locales, exact verified download, pairing and withdrawal')
 
 
 def native_pair(page,kind,drop,binary):
@@ -470,6 +562,7 @@ def main():
                 assert not offline.rooms
                 page.context.set_offline(False)
                 expect(page.locator('#room')).to_be_hidden()
+            release_checks(browser)
             file_checks(browser)
             print('PASS',browser.version,'mobile/desktop 320,390,768,1366; auth, no-AI, confirmed formatting, TXT, simulated model + billing, withdrawal, offline lease; no external requests')
         finally:

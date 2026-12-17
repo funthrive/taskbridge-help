@@ -10,10 +10,10 @@
 
 ## 启动和部署
 
-1. 把 `assist.py`、`serve.py`、`web/` 放在你拥有的独立只读部署目录。不要让 Web 服务器公开源码库、用户目录或密钥目录。
+1. 为站点新建独立的版本目录，例如 `/opt/taskbridge-help/releases/release-id`，复制 `assist.py`、`serve.py`、`web/`。将 `deploy/tool.env.example` 复制为版本目录中的 `tool.env`；哈希为空就是**纯浏览器版**。服务账号只能读取版本目录，不应有写权限。不要让 Web 服务器公开源码库、用户目录或密钥目录。
 2. 按 `deploy/approved.env.example` 在源码树外创建仅管理员可读的环境文件。生成随机专用访问码（20–160 个无空格 ASCII 字符），仅私下给授权用户。公开模式没有访问码就不启动。
 3. 将 `deploy/nginx.conf.example` 的 `support.example.com` 和证书路径换成你的真实配置。分开加载此虚拟主机。反代必须覆盖 `Host`、`X-Real-IP`，不得相信外部传入的这两个头，也不要开放回环端口。若证书尚未签发，单独配置 HTTP 验证再启用 TLS 段。
-4. 参考 `deploy/taskbridge-help.service` 以普通服务用户运行。环境文件保护好，关闭采集请求正文的日志；确认回环端口未占、站点独立。修改后先 `nginx -t`，再仅启用本产品入口。其他平台可用进程管理器执行：
+4. 参考 `deploy/taskbridge-help.service` 以普通服务用户运行。把**所有** `release-id` 换成同一个版本号，使用第 3 步的域名及相同回环端口。先读取受保护的站点环境文件，最后读取该版本的 `tool.env`。访问码和模型密钥仍留在版本目录外；工具哈希随版本走。关闭采集请求正文的日志，先 `nginx -t` 再启用独立站点。其他平台同样按此顺序加载配置，并从该版本目录执行：
 
 ```sh
 python -B serve.py --public-host support.example.com --port 18946
@@ -33,14 +33,26 @@ python -B serve.py --public-host support.example.com --port 18946
 ./windows/build.ps1 -ServerHost 'support.example.com' -OutputDirectory '<本机新的编译目录>'
 ```
 
-工具将 HTTPS 域名固定编译进 `TaskBridge-Local.exe`，正式程序没有更换站点的参数。核对来源，建议签名（哈希不能替代签名），把审核后的 EXE 放在部署的 `windows/TaskBridge-Local.exe`，设置签名后的 `RB_HELP_TOOL_SHA256` 为小写 SHA-256。不要建议接收者绕过 Windows 安全提示。如果还不适合分发，仅上线文字部分。仓库不包含绑定生产域名的二进制。
+工具把该 HTTPS 域名固定编译进 EXE，并校验证书。正式程序不支持更换站点。审核后建议用可信的代码签名证书签名；如果签名，在 Windows 核对最终发布者和签名状态。把签名等处理全部完成的**最终文件**放进同一版本目录下的 `windows/TaskBridge-Local.exe`，在该版本的 `tool.env` 中将 `RB_HELP_TOOL_SHA256` 设为最终文件的 SHA-256（64 个小写十六进制字符）。PowerShell 示例：
+
+```powershell
+(Get-FileHash -Algorithm SHA256 -LiteralPath './TaskBridge-Local.exe').Hash.ToLowerInvariant()
+```
+
+SHA-256 只校验字节是否一致，不证明发布者身份或代码签名；网页不校验签名。不要让接收者绕过 Windows 安全提示。工具还不适合分发时，发布纯浏览器版：保留 `RB_HELP_TOOL_SHA256=`，不放 EXE。就算目录误留了 EXE，哈希为空也不提供下载或配对。哈希非空但 EXE 缺失、不可读、为空或不匹配时，服务拒绝启动，不会自行降级。此仓库不分发绑定实例的预编译文件。
 
 仅选普通本机 NTFS 文件夹。改名只改第一层文件，不覆盖、不互换、不跟随链接；逐个操作，断联时有可能只完成一部分，尚未感知断联的系统操作仍可能完成。恢复前重新预览实际发生的变更。收据保存在 `%LOCALAPPDATA%\TaskBridge-Receipts`，由当前 Windows 用户 DPAPI 加密；不含文件内容。空目录只读查找，不移动、删除或生成收据。下载、主动另存的内容和明确同意保存的收据不会自动删除。
 
-## 验证
+## 预检、启用和回退
+
+- 启用前，用新版本的 `serve.py --check-config`，带上服务实际使用的域名、端口和同样的环境文件加载顺序。它检查本地配置及工具字节后退出，不监听端口、不调用模型；并不核验公网 HTTPS、端口是否空闲、Windows 签名、实际收费或模型是否可用。
+- 保留各版本和对应的 `tool.env`，部署后不原地修改。先验证新服务配置，再在同一目录内以原子重命名替换整份 unit 文件。不要先后分开切换 `current` 和哈希。这样启动及回退时，源文件和哈希总是指向同一个版本。切换过程中不要修改共享的凭据文件。
+- 重载服务管理器，仅重启 TaskBridge Help。重启会结束现有会话，已发出的配对码也会失效。重新核验 HTTPS、访问码和网页文字流程；工具版还要核对下载哈希及对应域名的配对，纯浏览器版则核对没有下载和配对入口。失败时恢复指向旧版本及旧 `tool.env` 的 unit，重载后再启动。不要在运行目录替换 EXE，也不要把未经审核的 EXE 哈希填进去消除错误。
+
+## 开发验收
 
 ```powershell
 ./windows/verify.ps1 -OutputDirectory '<短路径下新建的 NTFS 测试目录>'
 ```
 
-在开发机执行，不占用真实受助者会话。以合成文件测试重名、部分操作、故意中断自建测试进程、恢复、断联与网页确认；真实浏览器核对下载字节但不执行下载文件。本机 UI 用离屏渲染。验收版本只连回环测试服务，不是正式工具。测试不调真实模型、不扣款。
+在开发机执行，不占用真实受助者会话。以合成文件测试重名、部分操作、故意中断自建测试进程、恢复、断联与网页确认；再通过真实启动命令核验纯浏览器版、带工具版及缺包/错包。真实浏览器核对下载字节但不执行下载文件。本机 UI 用离屏渲染。验收版本只连回环测试服务，不是正式工具。测试不调真实模型、不扣款。

@@ -29,7 +29,7 @@ function buildFiles({$,lang,valid,session,report,send}){
       ended:'本机工具已断开。可直接重新取码，不用重新下载。',
       code:'一次性连接码',copy:'复制连接码',download:'下载 Windows x64 工具',details:'核对文件与保留内容',
       timeLeft:'剩余 {seconds} 秒 · 保持此页在线',
-      save:'程序无需安装，未签名，并可切换中英文。请遵循 Windows 安全提示。下载的程序和你同意保存的加密改名收据不会自动删除。断联停止新操作，可在本机恢复已改的名称。',
+      save:'便携工具支持中英文。SHA-256 只核对下载与本站版本是否一致，不是代码签名。请遵循 Windows 安全提示。下载的工具和你确认保存的加密改名收据留在本机。断联会停止新操作，可在本机恢复已改的名称。',
       steps:['选模式','准备电脑','本机处理']
     },
     en:{
@@ -60,7 +60,7 @@ function buildFiles({$,lang,valid,session,report,send}){
       ended:'The PC tool disconnected. You can get a new code without another download.',
       code:'One-time pairing code',copy:'Copy code',download:'Download Windows x64 app',details:'Verify the file and what stays',
       timeLeft:'{seconds}s left · Keep this page online',
-      save:'The app is portable and unsigned. It supports Chinese and English; use the language button in the app. Follow Windows security prompts. The download and encrypted rename receipts you agree to save remain on your device. Disconnecting stops new operations. Recover completed changes locally.',
+      save:'Portable app with Chinese and English. SHA-256 checks the download matches this site’s release. It is not a code signature. Follow Windows security prompts. The download and encrypted receipts you save stay on your PC. Disconnecting stops new operations; recover changes locally.',
       steps:['Mode','Prepare PC','On PC']
     }
   };
