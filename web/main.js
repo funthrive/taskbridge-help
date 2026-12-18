@@ -11,6 +11,14 @@ copySource.type='button';copySource.id='copySource';copySource.className='link';
 draftControls.append(draftSafety,copySource);
 $('source').after(draftControls);
 $('source').setAttribute('aria-describedby','draftSafety');
+const previewBoundary=document.createElement('p');
+previewBoundary.id='previewBoundary';
+const reviewDetails=document.createElement('div');
+reviewDetails.className='small';
+const reviewHint=$('hint');
+reviewHint.replaceWith(reviewDetails);
+reviewDetails.append(reviewHint,previewBoundary);
+$('preview').setAttribute('aria-describedby','previewBoundary');
 const copy={
  zh:{
   draftSafety:'原文不会自动保存。断连约 {seconds} 秒或任务满 {minutes} 分钟后会清空。',
@@ -20,7 +28,7 @@ const copy={
   ownerUnsupported:'当前浏览器不支持通行密钥。请在支持的浏览器打开本页。',owner_grant:'这条登记链接已失效，请从管理员端重新签发。',owner_cap:'已达到通行密钥上限。',
   passkey_missing:'尚未登记通行密钥。',passkey_rejected:'这次通行密钥验证未通过，或验证已过期。',passkey_cancel:'未完成设备验证，可以重试。',owner_required:'请先用通行密钥登录。',passkey_registered:'这个通行密钥已经登记。',
   title:'任务助手',welcome:'今天要整理什么？',intro:'处理文字或整理电脑里的文件，确认范围后再开始。',textTab:'文字处理',fileTab:'文件整理',code:'访问码',start:'开始',retry:'重试连接',loading:'连接中…',
-  local:'AI 尚未配置。可先按行整理清单或段落。',network:'AI 服务：{host}。只在你确认时发送。',privacy:'不接管你的设备。结束后本站清除会话。',
+  local:'AI 尚未配置。可先按行整理清单或段落。',network:'AI 服务：{host}。',privacy:'不接管你的设备。结束后本站清除会话。',
   end:'结束',reset:'撤回并清空',connected:'已连接',sync:'连接中断，正在重试',first:'说需求',second:'确认范围',third:'收取结果',
   offTitle:'想整理成什么样？',aiTitle:'说说你想要的结果',ask:'先和 AI 讨论需求（可选）',askPlaceholder:'例如：会议纪要要给没参会的同事看，应该保留什么？',
   talk:'发送给 AI',sentTo:'仅将本栏对话发送给 {host}，不含下方原文。',use:'把这条建议填入要求',
@@ -28,6 +36,7 @@ const copy={
   checklist:'生成清单',paragraphs:'整理段落',summary:'AI 摘要',rewrite:'AI 改写',review:'预览范围',reviewTitle:'确认这次处理的内容',
   checklistHint:'每个非空行变成一项，保留原来的顺序。',paragraphsHint:'去掉行首尾多余空格，段落间留一行。',
   summaryHint:'按你的要求提取重点，保留关键数字。',rewriteHint:'按你的要求重写，不改动原意。',
+  previewLocal:'预览会将原文发给本站，不会发给 AI。',previewAI:'预览只把原文和要求发给本站；确认处理后才会发给 {host}。',
   scope:'{task} · 原文 {length} 字 · 本次免费',localScope:'本站按规则处理，不发给 AI。',remoteScope:'确认后将以下原文和要求发送给 {host}，不附带其他对话。',
   back:'返回修改',confirm:'确认处理',working:'正在处理…',workingNote:'可以随时撤回。已发给服务方的内容无法撤回。',
   ready:'整理好了',saveHint:'请核对内容后保存。结束或断联超时后不会保留。',
@@ -47,7 +56,7 @@ const copy={
   ownerUnsupported:'This browser does not support passkeys. Open this page in a supported browser.',owner_grant:'This enrollment link has expired. Get a new one from the administrator.',owner_cap:'Passkey limit reached.',
   passkey_missing:'No passkey has been registered yet.',passkey_rejected:'Passkey verification failed or expired.',passkey_cancel:'Device verification was not completed. You can try again.',owner_required:'Sign in with a passkey first.',passkey_registered:'This passkey is already registered.',
   title:'Task assistant',welcome:'What can I help you organize?',intro:'Work on text or tidy files on your PC. Review the scope before starting.',textTab:'Text',fileTab:'Files',code:'Access code',start:'Get started',retry:'Try again',loading:'Connecting…',
-  local:'AI is not configured. You can still make a checklist or tidy paragraphs.',network:'AI provider: {host}. Text is sent only when you confirm.',privacy:'No device control. This site clears session data when you finish.',
+  local:'AI is not configured. You can still make a checklist or tidy paragraphs.',network:'AI provider: {host}.',privacy:'No device control. This site clears session data when you finish.',
   end:'End',reset:'Clear task and chat',connected:'Connected',sync:'Reconnecting…',first:'Request',second:'Review',third:'Result',
   offTitle:'Choose a format',aiTitle:'What result would you like?',ask:'Discuss your goal with AI (optional)',askPlaceholder:'For example: What should meeting notes include for people who missed the meeting?',
   talk:'Send to AI',sentTo:'Only this discussion goes to {host}, not the source text below.',use:'Use this suggestion as the instruction',
@@ -55,6 +64,7 @@ const copy={
   checklist:'Checklist',paragraphs:'Paragraphs',summary:'AI summary',rewrite:'AI rewrite',review:'Review task',reviewTitle:'Check the scope',
   checklistHint:'Keep the order. Make each nonempty line a checklist item.',paragraphsHint:'Trim spaces and separate paragraphs with a blank line.',
   summaryHint:'Keep key points and important figures.',rewriteHint:'Revise the text while preserving its meaning.',
+  previewLocal:'Review sends the original to this site, not to AI.',previewAI:'Review sends the original and instructions only to this site. Confirming sends them to {host}.',
   scope:'{task} · {length} source characters · Free',localScope:'The site applies formatting rules. No AI receives your text.',remoteScope:'Only the text and instructions below will go to {host} after confirmation. No chat history.',
   back:'Edit',confirm:'Confirm and process',working:'Processing…',workingNote:'You can cancel. Anything already sent to a provider cannot be recalled.',
   ready:'Your result',saveHint:'Check the result and save a copy before the session ends or times out.',
@@ -116,6 +126,7 @@ function state(){
   }
   $('goalBox').hidden=!ai();
   set('hint',t(mode+'Hint'));
+  set('previewBoundary',ai()?t('previewAI',{host:info.provider}):t('previewLocal'));
   $('source').placeholder=t('input');$('ask').placeholder=t('askPlaceholder');
   set('count',$('source').value.length+' / 8000');
   set('draftSafety',t('draftSafety',{seconds:info.lease,minutes:TASK_MINUTES}));
